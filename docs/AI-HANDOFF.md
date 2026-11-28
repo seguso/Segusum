@@ -151,3 +151,8 @@ Questo file è il **handoff corrente**. Regola:
 - `docs/AI-HANDOFF.md`: questo stato operativo corrente.
 - `docs/SEGUSUM-DSL-HANDOUT.md`: handout tecnico/storico dettagliato della DSL e migrazioni.
 - Consumer: `seguso/Litgir` -> `AGENTS.md`, `docs/AI-HANDOFF.md`, `docs/ENGINE-CONVENTIONS.md`.
+
+
+## Room asset catalog (0.1.39)
+
+Optional protected `roomAssetCatalogFileName` on WorldBase selects a JSON at the application content root. Schema: `mapFile` (relative to content root, nullable), `graphicsRoot` (content-root-relative, starting with `wwwroot/`), `rooms` keyed by stable roomId, each with `assetFolderName` (relative to graphicsRoot, or explicit null). The catalog is loaded before reflection registration, and the folder is assigned before Room.registerInWorld parses the graphics. When opted in, missing room IDs are errors, never legacy fallback. Default mapFileName and graphicsRootFolderName derive from the catalog; existing overrides remain supported for non-migrated games. Names, translation annotations, narrative and room IDs remain in C#. No database/save schema changes. Build/runtime validation pending on Windows.

@@ -1548,7 +1548,11 @@ namespace Seg
 
         //}
 
-        protected virtual string mapFileName => null;
+        // Opt-in catalog at the application content root. Legacy games keep
+        // their existing C# overrides and room initializers.
+        protected virtual string? roomAssetCatalogFileName => null;
+        private readonly RoomAssetCatalog? _roomAssetCatalog;
+        protected virtual string? mapFileName => _roomAssetCatalog?.MapFile;
         /// <summary>Web-root-relative folder containing exported map images.</summary>
         protected virtual string mapImageFolder => "img";
 
@@ -1786,6 +1790,9 @@ namespace Seg
 
             CurLang = lang;
 
+            if (roomAssetCatalogFileName is string catalogFile)
+                _roomAssetCatalog = RoomAssetCatalog.Load(Utils.MapPathCrossHost($"~/{catalogFile}"));
+
             // il mondo registra tutti i suoi membri che sono logicObj e room e objective
             var fields = GetType().GetFields( /* dato che voglio anche i privati, devo aggiungere questo . altrimenti l utente è costretto a dichiarare tutto come public */ System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
@@ -1828,7 +1835,8 @@ namespace Seg
                 else if (q is Room r)
                 {
                     r.wo = this;
-
+                    if (_roomAssetCatalog != null)
+                        r.assetFolderName = _roomAssetCatalog.GetAssetFolder(r.roomId);
 
                     r.registerInWorld(this);
 
@@ -4394,7 +4402,9 @@ namespace Seg
         //    return !curDangerSituations.Contains(o) && allSeenDangerSituations.Contains(o);
         //}
 
-        public abstract string graphicsRootFolderName();
+        public virtual string graphicsRootFolderName() =>
+            _roomAssetCatalog?.WebGraphicsRoot
+            ?? throw new InvalidOperationException("Configure a room asset catalog or override graphicsRootFolderName().");
 
 
         public GetRoomRes getRoomDescForClient(string[] grrSaveNamesOrdered, bool isTextMode)

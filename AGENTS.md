@@ -154,3 +154,8 @@ Nel report finale riportare sempre:
 - package provenance quando coinvolge Segusum -> Litgir;
 - working tree status;
 - eventuali punti lasciati aperti.
+
+
+## Catalogo asset delle room
+
+Per i mondi che impostano `roomAssetCatalogFileName`, il catalogo JSON alla root applicativa è la fonte delle cartelle grafiche per roomId e dei percorsi mappa/root grafica. Caricarlo prima di registrare le room; non duplicare le associazioni negli initializer C#. Conservare roomId, nomi traducibili e gameplay nel codice. I giochi non migrati mantengono il comportamento precedente.
