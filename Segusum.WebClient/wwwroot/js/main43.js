@@ -1,5 +1,5 @@
 let thisVersion = "54"; // 52 = sushi, tasse , yrface , milan, someone, etc. 54: matt
-const gClientScriptVersion = "97";
+const gClientScriptVersion = "98";
 
 // The page bootstrap is the sole runtime source for generic client UI text.
 // Keep the lookup here with the gameplay runtime so there is no separate
@@ -10569,6 +10569,7 @@ $(function () {
     const languageNames = { it: "Italiano", en: "English", de: "Deutsch" };
 
     function mostraDialogOpzioni(e) {
+        $("#btnOpenSceneEditor").prop("disabled", !sceneEditorRoomId());
         $("#btnLanguage").text("languageDialogTitle".tr() + ": " + languageNames[getLang()]);
         $("#btnPresentationMode").text(presentationModeTitle());
         $("#btnPlayTutorial").text((g_tutorialMode ? "exitTutorial" : "playTutorial").tr());
@@ -10677,6 +10678,24 @@ $(function () {
             title: "languageDialogTitle".tr(),
             message: message
         });
+    });
+
+    function sceneEditorRoomId() {
+        const id = g_last_room_desc?.grrCurRoomId;
+        return typeof id === "string" && /^[A-Za-z0-9_.-]{1,200}$/.test(id) &&
+            id !== "." && id !== ".." ? id : null;
+    }
+
+    $("#btnOpenSceneEditor").click(function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = sceneEditorRoomId();
+        if (!id || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname.toLowerCase()))
+            return;
+        const world = g_tutorialMode === true ? "tutorial" : "main";
+        // Synchronous user gesture; no HTTP call, arbitrary file, or
+        // credential is passed to the desktop protocol handler.
+        window.location.href = "segusum-scene://open/" + world + "/" + id;
     });
 
     $("#btnGameMode").click(async function (e) {

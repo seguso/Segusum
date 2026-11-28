@@ -156,3 +156,8 @@ Questo file è il **handoff corrente**. Regola:
 ## Room asset catalog (0.1.39)
 
 Optional protected `roomAssetCatalogFileName` on WorldBase selects a JSON at the application content root. Schema: `mapFile` (relative to content root, nullable), `graphicsRoot` (content-root-relative, starting with `wwwroot/`), `rooms` keyed by stable roomId, each with `assetFolderName` (relative to graphicsRoot, or explicit null). The catalog is loaded before reflection registration, and the folder is assigned before Room.registerInWorld parses the graphics. When opted in, missing room IDs are errors, never legacy fallback. Default mapFileName and graphicsRootFolderName derive from the catalog; existing overrides remain supported for non-migrated games. Names, translation annotations, narrative and room IDs remain in C#. No database/save schema changes. Build/runtime validation pending on Windows.
+
+
+## Local SceneEditor browser link
+
+Optional themed button in Options, emitted only if ASPNETCORE_ENVIRONMENT=Development, Segusum:EnableSceneEditorLink=true, loopback request host and remote IP. On explicit click the client passes only grrCurRoomId and main/tutorial to `segusum-scene://open/<world>/<roomId>`. No server-side process launch or endpoint, no credentials or paths in the URI. SceneEditor owns protocol registration and room lookup. Cache bust main43.js=98. Litgir local launch configurations opt in; production does not. Windows runtime test pending.

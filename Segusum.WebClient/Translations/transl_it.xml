@@ -157,4 +157,5 @@
   <str key="presentationModeText" orig="Text adventure" transl="Avventura testuale" />
   <str key="presentationModeTextWithGraphics" orig="Text adventure with graphics" transl="Avventura testuale con grafica" />
   <str key="languageDialogTitle" orig="Language" transl="Lingua" />
+  <str key="openInSceneEditor" orig="Open in SceneEditor" transl="Apri in SceneEditor" />
 </root>

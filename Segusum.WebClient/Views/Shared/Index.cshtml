@@ -1,7 +1,20 @@
 @model Segusum.WebClient.SegusumHomeModel
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment SceneEditorEnvironment
+@inject Microsoft.Extensions.Configuration.IConfiguration SceneEditorConfiguration
 
 @{
     Layout = null;
+    // Explicitly opt in only for local development. No server API or path is
+    // exposed; the browser invokes the user's registered desktop protocol.
+    var sceneEditorHost = Context.Request.Host.Host;
+    var sceneEditorLinkEnabled =
+        SceneEditorEnvironment.EnvironmentName == "Development" &&
+        string.Equals(SceneEditorConfiguration["Segusum:EnableSceneEditorLink"], "true", System.StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(sceneEditorHost, "localhost", System.StringComparison.OrdinalIgnoreCase) ||
+         sceneEditorHost == "127.0.0.1" || sceneEditorHost == "[::1]" || sceneEditorHost == "::1") &&
+        Context.Connection.RemoteIpAddress != null &&
+        System.Net.IPAddress.IsLoopback(Context.Connection.RemoteIpAddress.IsIPv4MappedToIPv6
+            ? Context.Connection.RemoteIpAddress.MapToIPv4() : Context.Connection.RemoteIpAddress);
     var bootstrapJson = System.Text.Json.JsonSerializer.Serialize(
         new
         {
@@ -93,7 +106,7 @@
     </script>
 
     <script type="application/json" id="segusum-bootstrap">@Html.Raw(bootstrapJson)</script>
-    <script src="~/_content/Segusum.WebClient/js/main43.js?ver=97"></script>
+    <script src="~/_content/Segusum.WebClient/js/main43.js?ver=98"></script>
 
     <link href="~/_content/Segusum.WebClient/css/segusum.css?ver=1" rel="stylesheet" />
 
@@ -1382,6 +1395,13 @@
                         <div class="form-group">
                             <button id="btnLanguage" type="button" class="form-control btn btn-default btnOpt" my_transl="languageDialogTitle">Language</button>
                         </div>
+
+                        @if (sceneEditorLinkEnabled)
+                        {
+                            <div class="form-group">
+                                <button id="btnOpenSceneEditor" type="button" class="form-control btn btn-default btnOpt" my_transl="openInSceneEditor" disabled>Open in SceneEditor</button>
+                            </div>
+                        }
 
                         <div class="form-group">
                             <button id="btnPlayTutorial" class="form-control btn btn-default btnOpt">Gioca tutorial</button>
