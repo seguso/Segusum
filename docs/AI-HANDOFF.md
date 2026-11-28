@@ -109,7 +109,7 @@ Non riaprire questo task salvo nuova evidenza di bug.
 
 ## Build/package verso Litgir
 
-Il workflow del consumer Litgir è deterministico: `Segusum.version` (SHA completo) e `Segusum.package-base.version` (base SemVer) definiscono la versione DEV esatta, anche in CI. `Segusum.dev.version` è uno specchio diagnostico, non seleziona più il package. Il pin funzionale attuale resta `844b101947ca8c3a84c7828e06661bd7fca9adcd` / `0.1.37-dev.844b101947ca`.
+Il workflow del consumer Litgir è deterministico: `Segusum.version` (SHA completo) e `Segusum.package-base.version` (base SemVer) definiscono la versione DEV esatta, anche in CI. `Segusum.dev.version` è uno specchio diagnostico, non seleziona più il package. L'ultimo package verificato localmente prima del nuovo selettore era `0.1.37-dev.844b101947ca`. Il consumer passa ora alla base 0.1.38 (selettore introdotto nel commit `952f21cc17647aa6f0aacab847b15c4149fe8a4f`); il nuovo package deve ancora essere costruito e provato localmente. Il pin esatto è nei file versionati del consumer, non in questo handoff.
 
 Da VS Code in Litgir:
 - `Debug LitGir — Quick`: verifica assets/cache, build senza restore né accesso al feed.
