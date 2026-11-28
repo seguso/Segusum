@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using System.Net;
 using Seg;
 
 namespace Segusum.AspNetCore;
@@ -162,6 +165,53 @@ public sealed class SegusumController : ApiBase
         => skipToEndOfCutSceneImpl(i);
 
     [HttpPost]
+    [Route("api/dev/reloadRoomGraphics")]
+    public IActionResult reloadRoomGraphics([FromBody] ReloadRoomGraphicsInput input,
+        [FromServices] IWebHostEnvironment environment, [FromServices] IConfiguration configuration)
+    {
+        // Same opt-in and loopback restriction as the local SceneEditor link.
+        // Gate before authentication or filesystem access.
+        var host = Request.Host.Host;
+        var remote = HttpContext.Connection.RemoteIpAddress;
+        if (environment.EnvironmentName != "Development" ||
+            !string.Equals(configuration["Segusum:EnableSceneEditorLink"], "true", StringComparison.OrdinalIgnoreCase) ||
+            !(string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+              host == "127.0.0.1" || host == "[::1]" || host == "::1") ||
+            remote == null || !IPAddress.IsLoopback(remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote))
+            return NotFound();
+
+        if (input == null || string.IsNullOrWhiteSpace(input.roomId) || !input.curTime.HasValue)
+            return BadRequest();
+
+        // Require an existing bearer session and cached world. No credential
+        // bootstrap, database access, invariant pass, restore or autosave.
+        var authorization = Request.Headers.Authorization.ToString();
+        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
+            !sessionStore.TryGet(authorization.Substring("Bearer ".Length).Trim(), out var session) ||
+            (input.cred_gameId.HasValue && input.cred_gameId != session.GameId))
+            return Ok(new ApiReturnVal { errore = "Session expired. Reload the game explicitly before refreshing graphics." });
+
+        if (!eng.worldOfUser.TryGetValue(session.UserId, out var world) ||
+            world.IsTutorialMode != input.tutorialMode)
+            return Ok(new ApiReturnVal { errore = "No matching game in memory." });
+
+        try
+        {
+            var mode = PresentationModeContext.ResolveRequestHeader(
+                Request.Headers[PresentationModeContext.RequestHeaderName].ToString());
+            using var presentation = PresentationModeContext.Push(mode);
+            return Ok(new ApiReturnVal
+            {
+                ret = world.ReloadCurrentRoomGraphics(input.roomId, input.curTime, mode != PresentationMode.Graphics)
+            });
+        }
+        catch (Exception ex)
+        {
+            return Ok(new ApiReturnVal { errore = ex.Message });
+        }
+    }
+
+    [HttpPost]
     [Route("api/loadGame")]
     public IActionResult loadGame([FromBody] Credentials i)
         => loadGameImpl(i);
@@ -180,4 +230,9 @@ public sealed class SegusumController : ApiBase
     [Route("api/markAdminNarrativeSeen")]
     public IActionResult markAdminNarrativeSeen([FromBody] AdminNarrativeSeenInput i)
         => markAdminNarrativeSeenImpl(i);
+}
+
+public sealed class ReloadRoomGraphicsInput : Credentials
+{
+    public string roomId { get; set; } = "";
 }

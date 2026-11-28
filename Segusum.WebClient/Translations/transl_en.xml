@@ -158,4 +158,5 @@
   <str key="presentationModeTextWithGraphics" orig="Text adventure with graphics" transl="Text adventure with graphics" />
   <str key="languageDialogTitle" orig="Language" transl="Language" />
   <str key="openInSceneEditor" orig="Open in SceneEditor" transl="Open in SceneEditor" />
+  <str key="reloadRoomGraphics" orig="Reload room graphics" transl="Reload room graphics" />
 </root>

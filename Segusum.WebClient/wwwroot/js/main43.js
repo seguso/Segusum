@@ -1,5 +1,5 @@
 let thisVersion = "54"; // 52 = sushi, tasse , yrface , milan, someone, etc. 54: matt
-const gClientScriptVersion = "98";
+const gClientScriptVersion = "99";
 
 // The page bootstrap is the sole runtime source for generic client UI text.
 // Keep the lookup here with the gameplay runtime so there is no separate
@@ -10570,6 +10570,7 @@ $(function () {
 
     function mostraDialogOpzioni(e) {
         $("#btnOpenSceneEditor").prop("disabled", !sceneEditorRoomId());
+        $("#btnReloadRoomGraphics").prop("disabled", !sceneEditorRoomId() || g_roomNeedsServerRefresh || graphicsReloadBusy);
         $("#btnLanguage").text("languageDialogTitle".tr() + ": " + languageNames[getLang()]);
         $("#btnPresentationMode").text(presentationModeTitle());
         $("#btnPlayTutorial").text((g_tutorialMode ? "exitTutorial" : "playTutorial").tr());
@@ -10696,6 +10697,68 @@ $(function () {
         // Synchronous user gesture; no HTTP call, arbitrary file, or
         // credential is passed to the desktop protocol handler.
         window.location.href = "segusum-scene://open/" + world + "/" + id;
+    });
+
+    let graphicsReloadBusy = false;
+    $("#btnReloadRoomGraphics").click(async function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = sceneEditorRoomId();
+        if (!id || graphicsReloadBusy || g_roomNeedsServerRefresh) return;
+        const desc = g_last_room_desc;
+        const generation = g_handleArGeneration;
+        const time = getCurTime();
+        const mode = gPresentationMode;
+        const tutorial = g_tutorialMode;
+        graphicsReloadBusy = true;
+        const button = $(this).prop("disabled", true);
+        let failure = null;
+        try {
+            // Deliberately do not use doPostTry: its authentication fallback
+            // calls loadGame, which is not a graphics-only operation.
+            const data = await doPost(prefissoWebApi + "/api/dev/reloadRoomGraphics", {
+                roomId: id, curTime: time, cred_gameId: gGameId, tutorialMode: tutorial
+            });
+            if (data?.errore) throw new Error(data.errore);
+            const fresh = data?.ret;
+            if (!fresh || fresh.roomId !== id || fresh.curTime !== time)
+                throw new Error("Unexpected graphics reload response.");
+            if (g_last_room_desc !== desc || g_handleArGeneration !== generation ||
+                getCurTime() !== time || gPresentationMode !== mode || g_tutorialMode !== tutorial)
+                return;
+            const room = desc.grrRooms[id];
+            if (!room) throw new Error("Current room is not available.");
+            desc.roomImg = fresh.roomImg;
+            desc.grrTextModePreviewImg = fresh.roomImg;
+            room.rfc_img = fresh.roomImg;
+            room.rfc_bg_wt = fresh.width;
+            room.rfc_bg_ht = fresh.height;
+            desc.grrLayersOfCurRoom = fresh.layers;
+            gLoHover = null;
+            gDatHover = null;
+            gLayerHover = null;
+            $(".btnOggettoInRoom").remove();
+            $("#options").modal("hide");
+            if (mode === 0) {
+                $("#roomOuter").addClass("room-loading");
+                try { await rebuildGraphics(true); }
+                finally { $("#roomOuter").removeClass("room-loading"); }
+            } else if (mode === 2) {
+                g_graphicsCacheVersion = Date.now();
+                updateTextModeRoomBackgroundPreview(desc);
+            }
+        } catch (error) {
+            failure = error?.message || String(error);
+        } finally {
+            graphicsReloadBusy = false;
+            button.prop("disabled", !sceneEditorRoomId() || g_roomNeedsServerRefresh);
+        }
+        if (failure) {
+            BootstrapDialog.show({
+                title: "reloadRoomGraphics".tr(),
+                message: $("<div>").text(failure)
+            });
+        }
     });
 
     $("#btnGameMode").click(async function (e) {

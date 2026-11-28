@@ -161,3 +161,8 @@ Optional protected `roomAssetCatalogFileName` on WorldBase selects a JSON at the
 ## Local SceneEditor browser link
 
 Optional themed button in Options, emitted only if ASPNETCORE_ENVIRONMENT=Development, Segusum:EnableSceneEditorLink=true, loopback request host and remote IP. On explicit click the client passes only grrCurRoomId and main/tutorial to `segusum-scene://open/<world>/<roomId>`. No server-side process launch or endpoint, no credentials or paths in the URI. SceneEditor owns protocol registration and room lookup. Cache bust main43.js=98. Litgir local launch configurations opt in; production does not. Windows runtime test pending.
+
+
+## Manual local room graphics reload
+
+Development/loopback/EnableSceneEditorLink opt-in gates both UI and POST api/dev/reloadRoomGraphics (404 otherwise). Uses an existing bearer session and cached world only; no auth bootstrap, database, restore, gameplay handlers, invariant pass, save, focus listener or polling. Requests must match viewing-room state, room ID, logical time and tutorial mode. Parse and validate the replacement layer_data.json, referenced files and alternate positions before assigning the graphics snapshot. Only the current room is reloaded; browser patches graphics fields and reuses rebuildGraphics(true) or refreshes the text+graphics preview. Cache bust main43.js=99. Manual command assumes the export has completed; concurrent export and reload are not an atomic asset transaction. Windows runtime validation pending.

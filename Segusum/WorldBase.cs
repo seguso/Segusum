@@ -5219,14 +5219,71 @@ namespace Seg
         //        }).ToArray();
         //}
 
-        private LayerForClient[] buildLayersOfRoom(Room room)
+        // Local authoring only: read a replacement graphics snapshot and
+        // project it using the current logical aspects and positions. Never
+        // enter the room, build a description, invoke handlers or save.
+        internal object ReloadCurrentRoomGraphics(string roomId, ulong? expectedTime, bool isTextMode)
         {
-            if (room.assetFolderName == null || room.coordFileEditor == null)
+            var room = curRoom;
+            if (!(gs is GameStateViewingRoom) || room == null ||
+                room.roomId != roomId || cur_time != expectedTime)
+                throw new InvalidOperationException("The game is not viewing the requested room at the expected time.");
+
+            if (string.IsNullOrWhiteSpace(room.assetFolderName))
+                throw new InvalidOperationException("This room has no assigned graphics folder.");
+
+            var candidate = eng.ParseCoordFile(room, this, out bool missing);
+            if (missing || candidate == null)
+                throw new InvalidDataException("layer_data.json is missing or empty.");
+            if (candidate.BackgroundWidth <= 0 || candidate.BackgroundHeight <= 0 ||
+                candidate.Layers == null || candidate.Sprites == null)
+                throw new InvalidDataException("Invalid layer_data.json: missing dimensions or layers/sprites.");
+
+            string directory = Path.GetFullPath(Path.Combine(
+                Utils.MapPathCrossHost($"~/{graphicsRootFolderName()}"), room.assetFolderName));
+            string prefix = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
+            void RequireImage(string fileName)
+            {
+                if (string.IsNullOrWhiteSpace(fileName) || Path.IsPathRooted(fileName))
+                    throw new InvalidDataException("Invalid graphics filename.");
+                string path = Path.GetFullPath(Path.Combine(directory, fileName));
+                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                    throw new InvalidDataException($"Missing or invalid graphics file: {fileName}");
+            }
+
+            RequireImage("bg.png");
+            foreach (var layer in candidate.Layers) RequireImage(layer.FileName);
+            foreach (var sprite in candidate.Sprites) RequireImage(sprite.SpriteScaledAdjustedFileName);
+
+            // Validate alternate positions and build layers before committing
+            // the new reference; a failed parse/projection retains the old one.
+            var layers = buildLayersOfRoom(room, candidate);
+            if (!(gs is GameStateViewingRoom) || curRoom != room || cur_time != expectedTime)
+                throw new InvalidOperationException("The room changed while reloading graphics.");
+
+            room.coordFileEditor = candidate;
+            return new
+            {
+                roomId = room.roomId,
+                curTime = cur_time,
+                roomImg = room.imgPath(),
+                width = candidate.BackgroundWidth,
+                height = candidate.BackgroundHeight,
+                layers = isTextMode ? null : layers
+            };
+        }
+
+        private LayerForClient[] buildLayersOfRoom(Room room) =>
+            buildLayersOfRoom(room, room.coordFileEditor);
+
+        private LayerForClient[] buildLayersOfRoom(Room room, RoomDataEditor data)
+        {
+            if (room.assetFolderName == null || data == null)
             {
                 return new LayerForClient[] { };
             }
 
-            ValidateAlternatePositions(room);
+            ValidateAlternatePositions(room, data);
 
             LayerForClient[] rfc_layers;
             //var dicCoordsOfNomeFileLayer = room.coordFile; // eng.ParseCoordFile(curRoom);
@@ -5236,7 +5293,7 @@ namespace Seg
             //    throw new Exception($"room {room.roomId} does not have dictionary. You need to put a file called {room.assetFolderName}\\layer-data.txt");
             //}
 
-            var rfc_layersColor = room.coordFileEditor.Layers.Select(la => // se coordFile e' null, vedi bm_r48jr4j8r8r48. non ha trovato il file txt
+            var rfc_layersColor = data.Layers.Select(la => // se coordFile e' null, vedi bm_r48jr4j8r8r48. non ha trovato il file txt
             {
 
 
@@ -5324,7 +5381,7 @@ namespace Seg
             //.Reverse() // in photoshop il primo è più sopra, ma nel browser il primo va sotto
             .ToArray();
 
-            LayerForClient[] rfc_sprites = room.coordFileEditor.Sprites.Select(sp =>
+            LayerForClient[] rfc_sprites = data.Sprites.Select(sp =>
                     {
 
 
@@ -5422,7 +5479,7 @@ namespace Seg
                 .ToArray();
         }
 
-        private void ValidateAlternatePositions(Room room)
+        private void ValidateAlternatePositions(Room room, RoomDataEditor data)
         {
             foreach (var lo in loOfId.Values.Distinct())
             {
@@ -5431,7 +5488,7 @@ namespace Seg
                     continue;
                 }
 
-                var aspectCandidates = room.coordFileEditor.Sprites
+                var aspectCandidates = data.Sprites
                     .Where(sp => string.Equals(sp.LogicalObj, lo.loId, StringComparison.Ordinal)
                         && string.Equals(lo.Aspect?.serId, sp.Aspect, StringComparison.Ordinal))
                     .ToList();
