@@ -156,4 +156,5 @@
   <str key="presentationModeGraphics" orig="Graphic adventure" transl="Avventura grafica" />
   <str key="presentationModeText" orig="Text adventure" transl="Avventura testuale" />
   <str key="presentationModeTextWithGraphics" orig="Text adventure with graphics" transl="Avventura testuale con grafica" />
+  <str key="languageDialogTitle" orig="Language" transl="Lingua" />
 </root>

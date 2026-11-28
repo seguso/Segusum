@@ -1,5 +1,5 @@
 let thisVersion = "54"; // 52 = sushi, tasse , yrface , milan, someone, etc. 54: matt
-const gClientScriptVersion = "96";
+const gClientScriptVersion = "97";
 
 // The page bootstrap is the sole runtime source for generic client UI text.
 // Keep the lookup here with the gameplay runtime so there is no separate
@@ -10564,7 +10564,12 @@ $(function () {
         return "presentationModeTitle".tr() + ": " + presentationModeKeys[gPresentationMode].tr();
     }
 
+    // Use endonyms so the desired language is recognizable even in an
+    // unfamiliar current language. The engine already serves these routes.
+    const languageNames = { it: "Italiano", en: "English", de: "Deutsch" };
+
     function mostraDialogOpzioni(e) {
+        $("#btnLanguage").text("languageDialogTitle".tr() + ": " + languageNames[getLang()]);
         $("#btnPresentationMode").text(presentationModeTitle());
         $("#btnPlayTutorial").text((g_tutorialMode ? "exitTutorial" : "playTutorial").tr());
         $("#options").modal("show");
@@ -10635,6 +10640,41 @@ $(function () {
         });
         const dialog = BootstrapDialog.show({
             title: "presentationModeTitle".tr(),
+            message: message
+        });
+    });
+
+    $("#btnLanguage").click(function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const message = $("<div>");
+        // Offer English and Italian as requested. If already playing in
+        // German via its existing route, also indicate that current language.
+        const languages = getLang() === "de" ? ["it", "en", "de"] : ["it", "en"];
+        languages.forEach(language => {
+            $("<button>", {
+                type: "button",
+                class: "form-control btn btn-default btnOpt",
+                "aria-pressed": String(language === getLang())
+            }).text((language === getLang() ? "✓ " : "") + languageNames[language])
+                .css("margin-bottom", "12px")
+                .on("click", function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (language === getLang()) {
+                        dialog.close();
+                        return;
+                    }
+                    // API prefix includes the application's PathBase, so this
+                    // also works when the game is mounted below the site root.
+                    const url = new URL(prefissoWebApi.replace(/\/$/, "") + "/" + language);
+                    url.search = window.location.search;
+                    url.hash = window.location.hash;
+                    window.location.replace(url.href);
+                }).appendTo(message);
+        });
+        const dialog = BootstrapDialog.show({
+            title: "languageDialogTitle".tr(),
             message: message
         });
     });

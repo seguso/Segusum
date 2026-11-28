@@ -96,10 +96,12 @@ I favicon/manifest sono anch'essi game assets obbligatori, non convenzioni dell'
 - Package DEV aggiornato e verificato: `0.1.37-dev.844b101947ca`, prodotto dal commit Segusum `844b101947ca8c3a84c7828e06661bd7fca9adcd`. Litgir ha ripristinato questa versione e il build del consumer è riuscito con output separato perché il server/debugger teneva bloccata la directory `bin` normale.
 - `user.canPlayGraphicsMode` e le mappe di `FilePersistence` restano per conservare i record legacy; il campo non viene più letto per autenticazione/rendering né inizializzato sui nuovi account.
 - Il gameplay SEG non è stato modificato: le sue condizioni testuali/grafiche restano nel runtime e vedono il contesto corrente durante la richiesta.
-- La pagina Razor carica `main43.js?ver=96` e `segusum.css?ver=1` dal package `Segusum.WebClient`.
+- La pagina Razor carica `main43.js?ver=97` e `segusum.css?ver=1` dal package `Segusum.WebClient`.
 - La verifica `TextModePresentationTests.GameplayState` in Litgir esclude posizioni/elementi di una lista di oggetti di presentazione dal confronto; non dimostra identita completa del World serializzato. L'utente ha successivamente confermato il funzionamento del cambio modalità e dell'anteprima nel gioco; il limite del confronto automatico dei salvataggi resta documentato.
 
 - Il menu Opzioni include un selettore di presentazione (grafica, testo, testo con grafica), distinto da Pro/Casual. Il pulsante usa le stesse classi btnOpt del menu e apre un dialog BootstrapDialog con tre pulsanti a tema (spunta sulla modalità attiva), senza select nativo. Mostra il valore corrente; al cambio aggiorna solo `textmode` nell'URL con `location.replace` preservando gli altri parametri e il frammento. Il bootstrap esistente mantiene la preferenza e riprende la partita. Traduzioni IT/EN/DE nel catalogo engine. Package base incrementata a 0.1.38; verifica runtime locale da eseguire.
+
+- Opzioni: pulsante Lingua a tema, con dialog per Italiano/English (Deutsch visibile se la partita è già sulla route tedesca). Naviga alla route lingua esistente usando ApiPrefix/PathBase, conservando query e frammento. Il bootstrap usa le credenziali/sessione già presenti e invia la nuova lingua alle API; nessun cambio al database o gameplay. Verifica locale da eseguire.
 
 ### Ultimo task UX noto
 
