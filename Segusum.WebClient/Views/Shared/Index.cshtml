@@ -93,7 +93,7 @@
     </script>
 
     <script type="application/json" id="segusum-bootstrap">@Html.Raw(bootstrapJson)</script>
-    <script src="~/_content/Segusum.WebClient/js/main43.js?ver=94"></script>
+    <script src="~/_content/Segusum.WebClient/js/main43.js?ver=95"></script>
 
     <link href="~/_content/Segusum.WebClient/css/segusum.css?ver=1" rel="stylesheet" />
 
@@ -1373,6 +1373,15 @@
 
                         <div class="form-group">
                             <button id="btnGameMode" class="form-control btn btn-default btnOpt">Modalità: normale</button>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="presentationModeSelect" my_transl="presentationModeTitle">Presentation mode</label>
+                            <select id="presentationModeSelect" class="form-control">
+                                <option value="0" my_transl="presentationModeGraphics">Graphic adventure</option>
+                                <option value="1" my_transl="presentationModeText">Text adventure</option>
+                                <option value="2" my_transl="presentationModeTextWithGraphics">Text adventure with graphics</option>
+                            </select>
                         </div>
 
                         <div class="form-group">

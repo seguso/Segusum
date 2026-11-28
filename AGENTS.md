@@ -60,6 +60,7 @@ Per `before-action-executed`, il contesto C# `LogicObj lo, Objective obj, Room r
 - `GetRoomRes.grrTextModePreviewImg` è nullable e contiene il fondale configurato della stanza corrente senza fallback. Il client lo mostra soltanto in modalità 2, sopra il titolo, dentro `.roomTextMode`, con `pointer-events: none`.
 - `SegusumSessionStore.SessionData` non conserva la modalità. Il bearer autentica lo stesso giocatore quando cambia la preferenza.
 - `user.canPlayGraphicsMode` resta soltanto per round-trip dei record legacy; non va reintrodotto come fonte di rendering né rimosso con una migrazione distruttiva.
+- Il selettore di presentazione nelle Opzioni usa il normale bootstrap URL, preservando gli altri parametri e la sessione; non confonderlo con il selettore Pro/Casual.
 - Non aggiungere parametri di modalità a ogni API: il punto di ingresso è il trasporto client centralizzato e la risoluzione in `ApiBase.auth` (più il bootstrap di creazione account, che non passa da `auth`).
 - Se cambia JavaScript, incrementare il cache-busting nella Razor page che carica l'asset e verificare il percorso static web asset effettivamente servito.
 

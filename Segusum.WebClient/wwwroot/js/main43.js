@@ -10559,6 +10559,7 @@ $(function () {
     });
 
     function mostraDialogOpzioni(e) {
+        $("#presentationModeSelect").val(String(gPresentationMode));
         $("#btnPlayTutorial").text((g_tutorialMode ? "exitTutorial" : "playTutorial").tr());
         $("#options").modal("show");
 
@@ -10598,6 +10599,20 @@ $(function () {
     $(".btnOptMio , .optionsIcon, .btnTextOpzioni").click(function (e) {
         mostraDialogOpzioni(e);
 
+    });
+
+    // Presentation is a browser preference, not the Casual/Pro game mode.
+    // Reuse the normal URL bootstrap so all API/rendering state is rebuilt
+    // consistently, with the same authenticated game and saved progress.
+    $("#presentationModeSelect").on("click", function (e) {
+        e.stopPropagation();
+    }).on("change", function (e) {
+        e.stopPropagation();
+        const mode = parsePresentationMode(this.value);
+        if (mode === null || mode === gPresentationMode) return;
+        const url = new URL(window.location.href);
+        url.searchParams.set("textmode", String(mode));
+        window.location.replace(url.href);
     });
 
     $("#btnGameMode").click(async function (e) {

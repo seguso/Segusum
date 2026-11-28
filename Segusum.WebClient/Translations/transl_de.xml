@@ -152,4 +152,8 @@
   <str key="gameModeCurrentNormal" orig="You are playing in Pro mode." transl="Du spielst im Pro-Modus." />
   <str key="gameModeNormal" orig="Pro" transl="Pro" />
   <str key="gameModeCasual" orig="Casual" transl="Casual" />
+  <str key="presentationModeTitle" orig="Presentation mode" transl="Darstellungsmodus" />
+  <str key="presentationModeGraphics" orig="Graphic adventure" transl="Grafikadventure" />
+  <str key="presentationModeText" orig="Text adventure" transl="Textadventure" />
+  <str key="presentationModeTextWithGraphics" orig="Text adventure with graphics" transl="Textadventure mit Grafik" />
 </root>
