@@ -1,6 +1,6 @@
 # AI Handoff — Segusum
 
-Ultimo aggiornamento: 2026-10-22.
+Ultimo aggiornamento: 2026-11-28.
 
 Questo file è il punto di continuità operativo tra ChatGPT, Codex e lo sviluppatore. Va letto insieme ad `AGENTS.md` e, per la storia tecnica dettagliata della DSL/migrazione, a `docs/SEGUSUM-DSL-HANDOUT.md`.
 
@@ -97,7 +97,7 @@ I favicon/manifest sono anch'essi game assets obbligatori, non convenzioni dell'
 - `user.canPlayGraphicsMode` e le mappe di `FilePersistence` restano per conservare i record legacy; il campo non viene più letto per autenticazione/rendering né inizializzato sui nuovi account.
 - Il gameplay SEG non è stato modificato: le sue condizioni testuali/grafiche restano nel runtime e vedono il contesto corrente durante la richiesta.
 - La pagina Razor carica `main43.js?ver=94` e `segusum.css?ver=1` dal package `Segusum.WebClient`.
-- La verifica `TextModePresentationTests.GameplayState` in Litgir esclude posizioni/elementi di una lista di oggetti di presentazione dal confronto; non dimostra identita completa del World serializzato. Il cambio modalita con save/load va completato con prova manuale in gioco.
+- La verifica `TextModePresentationTests.GameplayState` in Litgir esclude posizioni/elementi di una lista di oggetti di presentazione dal confronto; non dimostra identita completa del World serializzato. L'utente ha successivamente confermato il funzionamento del cambio modalità e dell'anteprima nel gioco; il limite del confronto automatico dei salvataggi resta documentato.
 
 ### Ultimo task UX noto
 
@@ -107,14 +107,15 @@ Non riaprire questo task salvo nuova evidenza di bug.
 
 ## Build/package verso Litgir
 
-Per provare modifiche Segusum nel consumer:
-1. checkout Segusum pulito;
-2. commit + push Segusum;
-3. creare package DEV;
-4. far selezionare quella versione a Litgir;
-5. restore;
-6. verificare `Segusum.dev.version` e `project.assets.json`;
-7. build/test Litgir.
+Il workflow del consumer Litgir è deterministico: `Segusum.version` (SHA completo) e `Segusum.package-base.version` (base SemVer) definiscono la versione DEV esatta, anche in CI. `Segusum.dev.version` è uno specchio diagnostico, non seleziona più il package. Il pin funzionale attuale resta `844b101947ca8c3a84c7828e06661bd7fca9adcd` / `0.1.37-dev.844b101947ca`.
+
+Da VS Code in Litgir:
+- `Debug LitGir — Quick`: verifica assets/cache, build senza restore né accesso al feed.
+- `Debug LitGir — Restore packages`: verifica il set pinned di sei package, restore/build. Se il feed è assente/incompleto, indica Rebuild Segusum, senza rebuild implicita.
+- `Debug LitGir — Rebuild Segusum`: compila il checkout pulito corrente, pubblica i sei package DEV, verifica restore/build e aggiorna SHA/base version tracciati solo dopo successo.
+- `scripts/build-litgir-server.ps1 -Mode Check` nel consumer verifica la versione ripristinata senza compilare. Il vecchio script use-latest è un wrapper di Restore, non seleziona per timestamp.
+
+Dopo una modifica funzionale Segusum: commit/push dell'engine, Rebuild Segusum dal consumer, verifica provenance, build/test concordati, commit/push del pin Litgir quando si intende aggiornare il consumer. Non confondere un aggiornamento dell'handoff dell'engine con una nuova versione funzionale del package. La CI verifica che il rebuild pinned non modifichi i pin.
 
 Guardrail:
 - no build parallele;
@@ -137,7 +138,7 @@ Questo file è il **handoff corrente**. Regola:
 
 ## Problemi/aperti immediati
 
-- Il workflow VS Code Litgir `Debug LitGir Server (existing Segusum packages)` presuppone attualmente l'esistenza del local feed. È stato identificato come fragilità: il comportamento desiderato è fallback automatico al workflow fresh quando il feed manca o è incompleto. Se non ancora implementato, questo è un piccolo task infrastrutturale aperto.
+- Il workflow Litgir è stato separato in Quick/Restore/Rebuild, con scelta esplicita e pin deterministico; resta da provarlo sul PC Windows dell'utente dopo il pull.
 - La prossima grossa migrazione gameplay da `world.cs` non è stata ancora scelta definitivamente. `setStartState` e `configureGameRestrictions` erano stati deliberatamente rimandati; non migrarli senza task esplicito.
 
 ## File di riferimento
