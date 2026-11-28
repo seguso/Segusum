@@ -1,5 +1,5 @@
 let thisVersion = "54"; // 52 = sushi, tasse , yrface , milan, someone, etc. 54: matt
-const gClientScriptVersion = "92";
+const gClientScriptVersion = "96";
 
 // The page bootstrap is the sole runtime source for generic client UI text.
 // Keep the lookup here with the gameplay runtime so there is no separate
@@ -10558,8 +10558,14 @@ $(function () {
         $("#divSave").modal("show");
     });
 
+    const presentationModeKeys = ["presentationModeGraphics", "presentationModeText", "presentationModeTextWithGraphics"];
+
+    function presentationModeTitle() {
+        return "presentationModeTitle".tr() + ": " + presentationModeKeys[gPresentationMode].tr();
+    }
+
     function mostraDialogOpzioni(e) {
-        $("#presentationModeSelect").val(String(gPresentationMode));
+        $("#btnPresentationMode").text(presentationModeTitle());
         $("#btnPlayTutorial").text((g_tutorialMode ? "exitTutorial" : "playTutorial").tr());
         $("#options").modal("show");
 
@@ -10604,15 +10610,33 @@ $(function () {
     // Presentation is a browser preference, not the Casual/Pro game mode.
     // Reuse the normal URL bootstrap so all API/rendering state is rebuilt
     // consistently, with the same authenticated game and saved progress.
-    $("#presentationModeSelect").on("click", function (e) {
+    $("#btnPresentationMode").click(function (e) {
+        e.preventDefault();
         e.stopPropagation();
-    }).on("change", function (e) {
-        e.stopPropagation();
-        const mode = parsePresentationMode(this.value);
-        if (mode === null || mode === gPresentationMode) return;
-        const url = new URL(window.location.href);
-        url.searchParams.set("textmode", String(mode));
-        window.location.replace(url.href);
+        const message = $("<div>");
+        presentationModeKeys.forEach((key, mode) => {
+            $("<button>", {
+                type: "button",
+                class: "form-control btn btn-default btnOpt",
+                "aria-pressed": String(mode === gPresentationMode)
+            }).text((mode === gPresentationMode ? "✓ " : "") + key.tr())
+                .css("margin-bottom", "12px")
+                .on("click", function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (mode === gPresentationMode) {
+                        dialog.close();
+                        return;
+                    }
+                    const url = new URL(window.location.href);
+                    url.searchParams.set("textmode", String(mode));
+                    window.location.replace(url.href);
+                }).appendTo(message);
+        });
+        const dialog = BootstrapDialog.show({
+            title: "presentationModeTitle".tr(),
+            message: message
+        });
     });
 
     $("#btnGameMode").click(async function (e) {
