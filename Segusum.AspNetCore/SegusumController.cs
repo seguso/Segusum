@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -191,9 +193,20 @@ public sealed class SegusumController : ApiBase
             (input.cred_gameId.HasValue && input.cred_gameId != session.GameId))
             return Ok(new ApiReturnVal { errore = "Session expired. Reload the game explicitly before refreshing graphics." });
 
-        if (!eng.worldOfUser.TryGetValue(session.UserId, out var world) ||
-            world.IsTutorialMode != input.tutorialMode)
-            return Ok(new ApiReturnVal { errore = "No matching game in memory." });
+        var found = eng.worldOfUser.TryGetValue(session.UserId, out var world);
+        if (!found || world == null || world.IsTutorialMode != input.tutorialMode)
+        {
+            // Local development diagnostics only. Never include bearer tokens,
+            // credentials or other players' identities.
+            var reason = !found || world == null ? "cache miss" : "tutorial mode mismatch";
+            var details = $"No matching game in memory ({reason}). " +
+                $"UserId={session.UserId}; SessionGameId={session.GameId}; RequestGameId={input.cred_gameId}; " +
+                $"RequestedTutorial={input.tutorialMode}; CachedTutorial={world?.IsTutorialMode.ToString() ?? "n/a"}; " +
+                $"CachedWorlds={eng.worldOfUser.Count}; Room={input.roomId}; Time={input.curTime}; PID={Environment.ProcessId}.";
+            HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SegusumController>>()
+                .LogWarning("{GraphicsReloadDiagnostic}", details);
+            return Ok(new ApiReturnVal { errore = details });
+        }
 
         try
         {
