@@ -185,8 +185,8 @@ public sealed class SegusumController : ApiBase
         if (input == null || string.IsNullOrWhiteSpace(input.roomId) || !input.curTime.HasValue)
             return BadRequest();
 
-        // Require an existing bearer session and cached world. No credential
-        // bootstrap, database access, invariant pass, restore or autosave.
+        // Require an existing bearer session. On cache eviction only, restore
+        // the default autosave; no credential bootstrap or gameplay action.
         var authorization = Request.Headers.Authorization.ToString();
         if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
             !sessionStore.TryGet(authorization.Substring("Bearer ".Length).Trim(), out var session) ||
@@ -194,11 +194,11 @@ public sealed class SegusumController : ApiBase
             return Ok(new ApiReturnVal { errore = "Session expired. Reload the game explicitly before refreshing graphics." });
 
         var found = eng.worldOfUser.TryGetValue(session.UserId, out var world);
-        if (!found || world == null || world.IsTutorialMode != input.tutorialMode)
+        if (found && world != null && world.IsTutorialMode != input.tutorialMode)
         {
             // Local development diagnostics only. Never include bearer tokens,
             // credentials or other players' identities.
-            var reason = !found || world == null ? "cache miss" : "tutorial mode mismatch";
+            const string reason = "tutorial mode mismatch";
             var details = $"No matching game in memory ({reason}). " +
                 $"UserId={session.UserId}; SessionGameId={session.GameId}; RequestGameId={input.cred_gameId}; " +
                 $"RequestedTutorial={input.tutorialMode}; CachedTutorial={world?.IsTutorialMode.ToString() ?? "n/a"}; " +
@@ -213,6 +213,8 @@ public sealed class SegusumController : ApiBase
             var mode = PresentationModeContext.ResolveRequestHeader(
                 Request.Headers[PresentationModeContext.RequestHeaderName].ToString());
             using var presentation = PresentationModeContext.Push(mode);
+            if (!found || world == null)
+                world = RestoreEvictedWorldForGraphics(session, input);
             return Ok(new ApiReturnVal
             {
                 ret = world.ReloadCurrentRoomGraphics(input.roomId, input.curTime, mode != PresentationMode.Graphics)

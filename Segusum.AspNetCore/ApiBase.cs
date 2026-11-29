@@ -3342,6 +3342,29 @@ namespace Seg
             return saveNames;
         }
 
+        // Local graphics reload: rehydrate the evicted autosave using the
+        // normal deserializer, without running gameplay/invariants or saving.
+        protected WorldBase RestoreEvictedWorldForGraphics(SegusumSessionStore.SessionData session, Credentials input)
+        {
+            var previousSession = currentSession.Value;
+            var previousTutorial = currentTutorialMode.Value;
+            try
+            {
+                currentSession.Value = session;
+                currentTutorialMode.Value = input.tutorialMode;
+                using var db = new segusumDb();
+                var world = restoreWorldFromDisk(session.UserId, db, "", out bool invalid, input.lang);
+                if (invalid || world == null)
+                    throw new InvalidOperationException("Cannot restore the current autosave. Reload the game explicitly.");
+                return world;
+            }
+            finally
+            {
+                currentSession.Value = previousSession;
+                currentTutorialMode.Value = previousTutorial;
+            }
+        }
+
         protected WorldBase restoreWorldFromDisk(int idUser, segusumDb db, string savegameTitle, out bool savegameInvalid, string lang)
         {
             var restoreStopwatch = Stopwatch.StartNew();

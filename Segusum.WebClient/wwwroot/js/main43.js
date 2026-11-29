@@ -10717,7 +10717,7 @@ $(function () {
             // Deliberately do not use doPostTry: its authentication fallback
             // calls loadGame, which is not a graphics-only operation.
             const data = await doPost(prefissoWebApi + "/api/dev/reloadRoomGraphics", {
-                roomId: id, curTime: time, cred_gameId: gGameId, tutorialMode: tutorial
+                roomId: id, curTime: time, cred_gameId: gGameId, tutorialMode: tutorial, lang: getLang()
             });
             if (data?.errore) throw new Error(data.errore);
             const fresh = data?.ret;
