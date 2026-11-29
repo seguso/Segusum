@@ -5252,7 +5252,7 @@ namespace Seg
                 throw new InvalidDataException("Invalid layer_data.json: missing dimensions or layers/sprites.");
 
             string directory = Path.GetFullPath(Path.Combine(
-                Utils.MapPathCrossHost($"~/{graphicsRootFolderName()}"), room.assetFolderName));
+                Utils.MapRoomGraphicsPath($"~/{graphicsRootFolderName()}"), room.assetFolderName));
             string prefix = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
             void RequireImage(string fileName)
             {
@@ -5282,7 +5282,7 @@ namespace Seg
                 var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 {
                     Path.Combine(directory, "layer_data.json"),
-                    Path.GetFullPath(Utils.MapPathCrossHost(
+                    Path.GetFullPath(Utils.MapRoomGraphicsPath(
                         $"~/{graphicsRootFolderName()}/{room.assetFolderName}/layer_data.json"))
                 };
                 foreach (var trace in pathTrace)

@@ -5141,7 +5141,7 @@ namespace Seg
             //scale = double.Parse(scaleTxt, CultureInfo.InvariantCulture);
 
 
-            var rootFolderForGraphicsFullPath = Utils.MapPathCrossHost($"~/{wo.graphicsRootFolderName()}");
+            var rootFolderForGraphicsFullPath = Utils.MapRoomGraphicsPath($"~/{wo.graphicsRootFolderName()}");
 
             var folderForRoom = Path.Combine(rootFolderForGraphicsFullPath, room.assetFolderName);
 

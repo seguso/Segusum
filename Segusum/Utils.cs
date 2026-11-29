@@ -152,6 +152,41 @@ namespace Seg
                 // Async-local so unrelated requests never contribute to its diagnostics.
                 internal static readonly System.Threading.AsyncLocal<List<(string Requested, string Resolved)>?> GraphicsReloadPathTrace = new();
 
+                // An authoring host can set its actual physical web root once
+                // at startup. Room graphics then have exactly one authority:
+                // a missing file is missing, never a fallback to an old build.
+                private static string? _roomGraphicsWebRoot;
+
+                public static void ConfigureRoomGraphicsWebRoot(string webRootPath)
+                {
+                        ArgumentException.ThrowIfNullOrWhiteSpace(webRootPath);
+                        var root = Path.GetFullPath(webRootPath);
+                        if (!Directory.Exists(root))
+                                throw new DirectoryNotFoundException($"Room graphics web root not found: {root}");
+                        _roomGraphicsWebRoot = root;
+                }
+
+                internal static string MapRoomGraphicsPath(string appRelativePath) =>
+                        ResolveRoomGraphicsPath(appRelativePath, _roomGraphicsWebRoot);
+
+                internal static string ResolveRoomGraphicsPath(string appRelativePath, string? webRoot)
+                {
+                        if (webRoot == null)
+                                return MapPathCrossHost(appRelativePath);
+
+                        string relative = normalizeAppRelativePath(appRelativePath);
+                        string root = Path.GetFullPath(webRoot);
+                        string full = Path.GetFullPath(Path.Combine(root, relative));
+                        string prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+                        var comparison = OperatingSystem.IsWindows()
+                                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                        if (!full.StartsWith(prefix, comparison))
+                                throw new InvalidDataException($"Room graphics path escapes its web root: {appRelativePath}");
+
+                        GraphicsReloadPathTrace.Value?.Add((appRelativePath, full));
+                        return full;
+                }
+
                 public static string MapPathCrossHost(string appRelativePath)
                 {
                         var normalizedRelative = normalizeAppRelativePath(appRelativePath);
