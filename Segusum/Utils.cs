@@ -148,6 +148,10 @@ namespace Seg
                         }
 
                 }
+                // Populated only by the local development graphics reload endpoint.
+                // Async-local so unrelated requests never contribute to its diagnostics.
+                internal static readonly System.Threading.AsyncLocal<List<(string Requested, string Resolved)>?> GraphicsReloadPathTrace = new();
+
                 public static string MapPathCrossHost(string appRelativePath)
                 {
                         var normalizedRelative = normalizeAppRelativePath(appRelativePath);
@@ -157,11 +161,14 @@ namespace Seg
                                 var full = Path.Combine(basePath, normalizedRelative);
                                 if (File.Exists(full) || Directory.Exists(full))
                                 {
+                                        GraphicsReloadPathTrace.Value?.Add((appRelativePath, full));
                                         return full;
                                 }
                         }
 
-                        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, normalizedRelative);
+                        var fallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, normalizedRelative);
+                        GraphicsReloadPathTrace.Value?.Add((appRelativePath, fallback));
+                        return fallback;
                 }
 
                 private static string normalizeAppRelativePath(string appRelativePath)

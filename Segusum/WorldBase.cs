@@ -5232,7 +5232,19 @@ namespace Seg
             if (string.IsNullOrWhiteSpace(room.assetFolderName))
                 throw new InvalidOperationException("This room has no assigned graphics folder.");
 
-            var candidate = eng.ParseCoordFile(room, this, out bool missing);
+            var pathTrace = new List<(string Requested, string Resolved)>();
+            var previousTrace = Utils.GraphicsReloadPathTrace.Value;
+            RoomDataEditor candidate;
+            bool missing;
+            try
+            {
+                Utils.GraphicsReloadPathTrace.Value = pathTrace;
+                candidate = eng.ParseCoordFile(room, this, out missing);
+            }
+            finally
+            {
+                Utils.GraphicsReloadPathTrace.Value = previousTrace;
+            }
             if (missing || candidate == null)
                 throw new InvalidDataException("layer_data.json is missing or empty.");
             if (candidate.BackgroundWidth <= 0 || candidate.BackgroundHeight <= 0 ||
@@ -5261,6 +5273,73 @@ namespace Seg
             if (!(gs is GameStateViewingRoom) || curRoom != room || cur_time != expectedTime)
                 throw new InvalidOperationException("The room changed while reloading graphics.");
 
+            // Diagnostic only: compare a direct disk snapshot with what the
+            // existing parser returned, and the final client projection.
+            // Never change cache or path selection to collect this evidence.
+            object? diagnostics = null;
+            try
+            {
+                var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    Path.Combine(directory, "layer_data.json"),
+                    Path.GetFullPath(Utils.MapPathCrossHost(
+                        $"~/{graphicsRootFolderName()}/{room.assetFolderName}/layer_data.json"))
+                };
+                foreach (var trace in pathTrace)
+                {
+                    if (string.Equals(Path.GetFileName(trace.Resolved), "layer_data.json", StringComparison.OrdinalIgnoreCase))
+                        files.Add(Path.GetFullPath(trace.Resolved));
+                }
+
+                // Also look for copies under the process base and working
+                // directory (and their wwwroots). These are comparison paths,
+                // not claims that the parser actually read them.
+                string relative = Path.Combine(graphicsRootFolderName().TrimStart('/', '\\'),
+                    room.assetFolderName, "layer_data.json");
+                foreach (var root in new[] { AppDomain.CurrentDomain.BaseDirectory, Directory.GetCurrentDirectory() })
+                {
+                    files.Add(Path.GetFullPath(Path.Combine(root, relative)));
+                    files.Add(Path.GetFullPath(Path.Combine(root, "wwwroot", relative)));
+                }
+
+                object Inspect(string path)
+                {
+                    try
+                    {
+                        if (!File.Exists(path)) return new { path, exists = false };
+                        var bytes = File.ReadAllBytes(path);
+                        using var json = System.Text.Json.JsonDocument.Parse(bytes);
+                        object[] Entries(string collection) => json.RootElement.EnumerateObject()
+                            .Where(p => p.Name.Equals(collection, StringComparison.OrdinalIgnoreCase)
+                                && p.Value.ValueKind == System.Text.Json.JsonValueKind.Array)
+                            .SelectMany(p => p.Value.EnumerateArray())
+                            .Select(item => (object)item.Clone()).ToArray();
+                        return new
+                        {
+                            path, exists = true, lastWriteUtc = File.GetLastWriteTimeUtc(path),
+                            size = bytes.Length,
+                            sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+                            sprites = Entries("Sprites"), layers = Entries("Layers")
+                        };
+                    }
+                    catch (Exception ex) { return new { path, error = ex.Message }; }
+                }
+
+                diagnostics = new
+                {
+                    roomId, assetFolder = room.assetFolderName,
+                    processBase = AppDomain.CurrentDomain.BaseDirectory,
+                    workingDirectory = Directory.GetCurrentDirectory(),
+                    parserPathTrace = pathTrace.Select(p => new { requested = p.Requested, resolved = p.Resolved }).ToArray(),
+                    resolvedRoomDirectory = directory,
+                    diskFiles = files.Select(Inspect).ToArray(),
+                    parsedSprites = candidate.Sprites.Select(s => new { file = s.SpriteScaledAdjustedFileName, logicalObj = s.LogicalObj }).ToArray(),
+                    parsedLayers = candidate.Layers.Select(l => new { file = l.FileName, logicalObj = l.LogicalObj }).ToArray(),
+                    returnedLayers = layers.Select(l => new { file = l.lfc_imgPath, logicalObj = l.lfc_loId }).ToArray()
+                };
+            }
+            catch (Exception ex) { diagnostics = new { error = ex.Message }; }
+
             room.coordFileEditor = candidate;
             return new
             {
@@ -5269,7 +5348,8 @@ namespace Seg
                 roomImg = room.imgPath(),
                 width = candidate.BackgroundWidth,
                 height = candidate.BackgroundHeight,
-                layers = isTextMode ? null : layers
+                layers = isTextMode ? null : layers,
+                diagnostics
             };
         }
 

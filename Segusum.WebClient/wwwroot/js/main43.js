@@ -10721,6 +10721,10 @@ $(function () {
             });
             if (data?.errore) throw new Error(data.errore);
             const fresh = data?.ret;
+            if (fresh?.diagnostics) {
+                console.log("[Segusum] graphics reload diagnostics", fresh.diagnostics);
+                console.log("[Segusum] graphics reload diagnostics JSON", JSON.stringify(fresh.diagnostics, null, 2));
+            }
             if (!fresh || fresh.roomId !== id || fresh.curTime !== time)
                 throw new Error("Unexpected graphics reload response.");
             if (g_last_room_desc !== desc || g_handleArGeneration !== generation ||
