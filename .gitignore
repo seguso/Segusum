@@ -10,3 +10,8 @@ data/
 *.sqlite
 *.log
 *.vsix
+
+# VS Code extension build products
+Segusum.VSCode/node_modules/
+Segusum.VSCode/out/
+Segusum.VSCode/server/

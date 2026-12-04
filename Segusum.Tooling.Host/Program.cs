@@ -7,9 +7,12 @@ using Segusum.Scripting.Semantics;
 using Segusum.Scripting.Tooling;
 
 var host = new ToolingHost();
-await host.RunAsync();
+if (args.Contains("--lsp", StringComparer.Ordinal))
+    await new LspServer(host, Console.OpenStandardInput(), Console.OpenStandardOutput()).RunAsync();
+else
+    await host.RunAsync();
 
-internal sealed class ToolingHost
+internal sealed partial class ToolingHost
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly ConcurrentDictionary<int, CancellationTokenSource> requests = new();
@@ -133,6 +136,7 @@ internal sealed class ToolingHost
             parseCache = new DslParseCache();
             diskNavigation = null;
             overlayNavigation = null;
+            lspSnapshot = null;
             oldContext?.Dispose();
             if (oldContext != null)
             {
@@ -191,6 +195,8 @@ internal sealed class ToolingHost
 
     private DslSemanticWorkspace Workspace(HostParams? parameters, CancellationToken cancellationToken)
     {
+        if (parameters?.UseDocumentStore == true)
+            return GetLspWorkspace(parameters, cancellationToken);
         if (context == null) throw new InvalidOperationException("Host is not initialized.");
         lock (semanticGate)
         {
@@ -246,6 +252,8 @@ internal sealed class ToolingHost
 
     private SemanticDefinition? TryIndexedDefinition(HostParams? p, CancellationToken ct)
     {
+        if (p?.UseDocumentStore == true)
+            return GetLspIndexedDefinition(p, ct);
         if (context == null || p?.Path is not string path ||
             !sourcesByPath.TryGetValue(NormalizePath(path), out var diskSource)) return null;
         var target = FindWorld(context.Compilation, p) ?? world;
@@ -441,6 +449,6 @@ internal sealed class ToolingHost
 }
 
 internal sealed record HostRequest(int Id, string Method, HostParams? Params);
-internal sealed record HostParams(string? Path = null, int? Line = null, int? Column = null, string? NewName = null, string? ProjectPath = null, int? RequestId = null, string? Text = null);
+internal sealed record HostParams(string? Path = null, int? Line = null, int? Column = null, string? NewName = null, string? ProjectPath = null, int? RequestId = null, string? Text = null, bool UseDocumentStore = false);
 internal sealed record HostResponse(int? Id, object? Result, HostError? Error, bool Started = false);
 internal sealed record HostError(string Code, string Message);

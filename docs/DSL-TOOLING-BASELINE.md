@@ -30,3 +30,11 @@ Segusum af713e54, Litgir 1092d818, clean tracked trees, Windows x64, Xeon W-2145
 ## Tranche 2: declaration-only navigation
 
 Definition first consults a lightweight AST index for explicit unqualified calls and unique DSL function declarations. It shares the parse cache and C# candidate-discovery rules with the binder, without binding arguments or rebuilding all references. Qualified calls, bare expression identifiers, overloads, mixed-world snapshots and syntactically malformed snapshots fall back to the existing semantic workspace. Navigation-only recovery does not participate in rename or Find References. The host retains separate disk/dirty navigation snapshots and clears them on invalidation. The report now logs route=declaration-index or route=semantic-fallback. No syntax changes.
+
+## Tranche 3: LSP and versioned document synchronization
+
+The tranche 2 observed run (b68f7979) resolved all 15 definition calls through the declaration index, zero semantic fallbacks; dirty definition 104.8 ms versus 804.7 ms. The full generator suite had 324 passes and the same 18 pre-existing failures as the baseline (321 passes). No change to syntax.
+
+The 0.1.5 extension uses vscode-languageclient 9.0.1. The C# host supports LSP 3.17 Content-Length framing and standard initialize/shutdown, full text document sync, definitions, completions, references and rename. The old newline protocol stays available only for legacy benchmark comparison and tests. The LSP host's document store includes all open file-backed SEG documents in the selected project, preserves them through disk reloads, rejects stale versions, and scopes snapshots by world. C# still uses the saved Roslyn compilation; client refactor guards require clean C# buffers. The single semantic worker and full MSBuild reload are deliberately retained for tranches 4 and 5. Diagnostics and tolerant syntax recovery remain later work.
+
+Run the new LSP smoke launch action before installing the VSIX. See Segusum.VSCode/README.md. No syntax changes and no changes to the compiler's binding rules in this tranche.

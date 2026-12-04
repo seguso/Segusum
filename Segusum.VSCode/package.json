@@ -2,24 +2,99 @@
   "name": "segusum-dsl",
   "displayName": "Segusum DSL",
   "description": "Segusum DSL semantic tooling",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "seguso",
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Programming Languages"],
-  "activationEvents": ["onLanguage:segusum", "onCommand:segusum.findAllReferences", "onCommand:segusum.renameSymbol"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:segusum",
+    "onCommand:segusum.findAllReferences",
+    "onCommand:segusum.renameSymbol"
+  ],
   "main": "./out/extension.js",
   "contributes": {
-    "languages": [{ "id": "segusum", "aliases": ["Segusum", "seg"], "extensions": [".seg"] }],
-    "configuration": { "properties": { "segusum.toolingHostPath": { "type": "string", "default": "", "description": "Path to Segusum.Tooling.Host.dll" } } },
-    "commands": [{ "command": "segusum.findAllReferences", "title": "Segusum: Find All References" }, { "command": "segusum.renameSymbol", "title": "Segusum: Rename Symbol" }],
-    "menus": { "editor/context": [
-      { "command": "segusum.findAllReferences", "when": "editorLangId == segusum || resourceExtname == .cs", "group": "navigation@segusum" },
-      { "command": "segusum.renameSymbol", "when": "editorLangId == segusum || resourceExtname == .cs", "group": "navigation@segusum" }
-    ] },
-    "keybindings": [{ "command": "segusum.renameSymbol", "key": "ctrl+r ctrl+r" }],
-    "viewsContainers": { "panel": [{ "id": "segusum.references", "title": "Segusum", "icon": "$(references)" }] },
-    "views": { "segusum.references": [{ "id": "segusum.referencesView", "name": "References" }] }
+    "languages": [
+      {
+        "id": "segusum",
+        "aliases": [
+          "Segusum",
+          "seg"
+        ],
+        "extensions": [
+          ".seg"
+        ]
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "segusum.toolingHostPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Segusum.Tooling.Host.dll",
+          "deprecationMessage": "Use segusum.languageServerPath for an LSP-enabled host. The extension normally uses its bundled server."
+        },
+        "segusum.languageServerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional override for the LSP-enabled Segusum.Tooling.Host.dll. Normally the server bundled with the extension is used."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "segusum.findAllReferences",
+        "title": "Segusum: Find All References"
+      },
+      {
+        "command": "segusum.renameSymbol",
+        "title": "Segusum: Rename Symbol"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "segusum.findAllReferences",
+          "when": "editorLangId == segusum || resourceExtname == .cs",
+          "group": "navigation@segusum"
+        },
+        {
+          "command": "segusum.renameSymbol",
+          "when": "editorLangId == segusum || resourceExtname == .cs",
+          "group": "navigation@segusum"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "segusum.renameSymbol",
+        "key": "ctrl+r ctrl+r",
+        "when": "editorLangId == segusum || editorLangId == csharp"
+      }
+    ]
   },
-  "scripts": { "compile": "tsc -p ./tsconfig.json", "package:install": "npm run compile && vsce package --out segusum-dsl-0.1.4-dev.vsix && code --install-extension segusum-dsl-0.1.4-dev.vsix --force", "test:cancellation": "npm run compile && node test/pendingRequests.test.mjs", "test:invalidation": "npm run compile && node test/invalidation.test.mjs", "test:semantic": "npm run compile && node test/semanticRequest.test.mjs", "test:overlay": "npm run compile && node test/hostOverlay.test.mjs", "test:lifecycle": "npm run compile && node test/hostLifecycle.test.mjs", "test": "npm run test:cancellation && node test/invalidation.test.mjs && node test/semanticRequest.test.mjs && node test/hostOverlay.test.mjs && node test/hostLifecycle.test.mjs" },
-  "devDependencies": { "@types/node": "^22.0.0", "@types/vscode": "^1.85.0", "typescript": "^5.6.0" }
+  "scripts": {
+    "compile": "tsc -p ./tsconfig.json",
+    "package:install": "npm run build:dev && vsce package --out segusum-dsl-0.1.5-dev.vsix && code --install-extension segusum-dsl-0.1.5-dev.vsix --force",
+    "test:cancellation": "npm run compile && node test/pendingRequests.test.mjs",
+    "test:invalidation": "npm run compile && node test/invalidation.test.mjs",
+    "test:semantic": "npm run compile && node test/semanticRequest.test.mjs",
+    "test:overlay": "npm run compile && node test/hostOverlay.test.mjs",
+    "test:lifecycle": "npm run compile && node test/hostLifecycle.test.mjs",
+    "test": "npm run test:cancellation && node test/invalidation.test.mjs && node test/semanticRequest.test.mjs && node test/hostOverlay.test.mjs && node test/hostLifecycle.test.mjs",
+    "build:server": "dotnet publish ../Segusum.Tooling.Host/Segusum.Tooling.Host.csproj --configuration Lsp --output server",
+    "build:dev": "npm ci && npm run compile && npm run build:server",
+    "test:lsp": "node test/lspProtocol.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  }
 }

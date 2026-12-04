@@ -2,6 +2,20 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: Build & Install Segusum VSIX (LSP)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run package:install",
+            "cwd": "${workspaceFolder}/Segusum.VSCode"
+        },
+        {
+            "name": "DSL: LSP smoke test Litgir (tranche 3)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "node Segusum.VSCode/test/lspProtocol.test.mjs --build",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: baseline Litgir (tranche 1)",
             "type": "node-terminal",
             "request": "launch",

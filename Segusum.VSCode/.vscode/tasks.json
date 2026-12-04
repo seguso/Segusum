@@ -4,7 +4,7 @@
     {
       "label": "Compile Segusum VS Code extension",
       "type": "shell",
-      "command": "npm run compile",
+      "command": "npm run build:dev",
       "problemMatcher": "$tsc",
       "group": "build"
     },

@@ -107,7 +107,7 @@ public sealed class DslSemanticWorkspace
     {
     }
 
-    public DslSemanticWorkspace(ICSharpWorkspaceContext workspaceContext, INamedTypeSymbol world, IEnumerable<DslSource> sources, DslParseCache parseCache, string? overlayPath, CancellationToken cancellationToken = default)
+    public DslSemanticWorkspace(ICSharpWorkspaceContext workspaceContext, INamedTypeSymbol world, IEnumerable<DslSource> sources, DslParseCache parseCache, string? overlayPath, CancellationToken cancellationToken = default, IReadOnlySet<string>? overlayPaths = null)
     {
         var totalTimer = Stopwatch.StartNew();
         var memoryBefore = GC.GetTotalMemory(false);
@@ -131,7 +131,8 @@ public sealed class DslSemanticWorkspace
         {
             cancellationToken.ThrowIfCancellationRequested();
             var fileTimer = Stopwatch.StartNew();
-            var isOverlay = overlayPath != null && string.Equals(NormalizePath(source.Path), NormalizePath(overlayPath), StringComparison.OrdinalIgnoreCase);
+            var isOverlay = overlayPaths?.Contains(NormalizePath(source.Path)) == true ||
+                (overlayPath != null && string.Equals(NormalizePath(source.Path), NormalizePath(overlayPath), StringComparison.OrdinalIgnoreCase));
             var parsed = parseCache.Get(source, isOverlay, out var reused, cancellationToken);
             fileTimer.Stop();
             parsedSources.Add((source, parsed.Document, parsed.Diagnostics));
