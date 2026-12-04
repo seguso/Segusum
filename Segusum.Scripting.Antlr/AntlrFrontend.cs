@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using Antlr4.Runtime;
+using Antlr4.Runtime.Atn;
+using Antlr4.Runtime.Misc;
 using Segusum.Scripting.Core;
 using Segusum.Scripting.Antlr.Generated;
 
@@ -103,10 +106,16 @@ public static class AntlrFrontend
     public sealed record SyntaxIssue(int Line, int Column, int Offset, string Token, string Message);
     public sealed record ParseResult(SegGrammarParser.DocumentContext Tree,
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
-        int TokenCount);
+        int TokenCount, string PredictionMode, double LexAndAdaptMs,
+        IReadOnlyList<AttemptMetrics> Attempts);
 
-    public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default)
+    public sealed record DecisionMetrics(int Decision, string Rule, int Calls, double TotalMs, double MaxMs);
+    public sealed record AttemptMetrics(string Mode, double ElapsedMs, string Outcome, IReadOnlyList<DecisionMetrics> HotDecisions);
+
+    public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default,
+        TimeSpan? attemptBudget = null, bool llOnly = false)
     {
+        var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
         var tokens = DslLexer.Lex(source, lexerDiagnostics, cancellationToken);
         var adapted = new List<IToken>(tokens.Count);
@@ -129,14 +138,161 @@ public static class AntlrFrontend
                 Column = token.Span.Column - 1
             });
         }
-        var stream = new CommonTokenStream(new ListTokenSource(adapted, source.Path));
-        var parser = new SegGrammarParser(stream);
-        var syntaxDiagnostics = new List<SyntaxIssue>();
-        parser.RemoveErrorListeners();
-        parser.AddErrorListener(new ErrorCollector(syntaxDiagnostics));
-        var tree = parser.document();
-        cancellationToken.ThrowIfCancellationRequested();
-        return new ParseResult(tree, lexerDiagnostics, syntaxDiagnostics, adapted.Count);
+        lexTimer.Stop();
+        var budget = attemptBudget ?? TimeSpan.FromSeconds(8);
+        var attempts = new List<AttemptMetrics>();
+
+        (SegGrammarParser.DocumentContext? Tree, List<SyntaxIssue> Diagnostics) TryParse(bool sll)
+        {
+            string mode = sll ? "SLL" : "LL";
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(budget);
+            var ct = timeout.Token;
+            var stream = new CheckedTokenStream(new ListTokenSource(adapted, source.Path), ct);
+            var parser = new InstrumentedParser(stream, ct, sll);
+            var syntaxDiagnostics = new List<SyntaxIssue>();
+            parser.RemoveErrorListeners();
+            parser.AddErrorListener(new ErrorCollector(syntaxDiagnostics));
+            if (sll) parser.ErrorHandler = new BailErrorStrategy();
+            var timer = Stopwatch.StartNew();
+            var outcome = "error";
+            using var heartbeat = new Timer(_ => parser.Simulator.LogProgress(mode),
+                null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+            Console.Error.WriteLine($"antlrAttempt mode={mode} tokens={adapted.Count} budgetMs={budget.TotalMilliseconds:0}");
+            try
+            {
+                var tree = parser.document();
+                ct.ThrowIfCancellationRequested();
+                outcome = syntaxDiagnostics.Count == 0 ? "success" : "syntax-errors";
+                return (tree, syntaxDiagnostics);
+            }
+            catch (ParseCanceledException) when (sll && !ct.IsCancellationRequested)
+            {
+                outcome = "bail-fallback";
+                Console.Error.WriteLine("antlrFallback reason=sll-syntax-or-context-conflict");
+                return (null, syntaxDiagnostics);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+            {
+                outcome = "timeout";
+                throw new TimeoutException($"ANTLR {mode} exceeded {budget.TotalMilliseconds:0} ms; {parser.Simulator.LastLocation}");
+            }
+            finally
+            {
+                var metrics = parser.Simulator.Metrics();
+                attempts.Add(new AttemptMetrics(mode, timer.Elapsed.TotalMilliseconds, outcome, metrics));
+                Console.Error.WriteLine($"antlrAttemptEnd mode={mode} outcome={outcome} elapsedMs={timer.Elapsed.TotalMilliseconds:0.0} last={parser.Simulator.LastLocation}");
+                foreach (var m in metrics.Take(8))
+                    Console.Error.WriteLine($"antlrDecision mode={mode} decision={m.Decision} rule={m.Rule} calls={m.Calls} totalMs={m.TotalMs:0.0} maxMs={m.MaxMs:0.0}");
+            }
+        }
+
+        if (!llOnly)
+        {
+            var first = TryParse(true);
+            if (first.Tree != null && first.Diagnostics.Count == 0)
+                return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count,
+                    "SLL", lexTimer.Elapsed.TotalMilliseconds, attempts);
+        }
+        // A syntax bail in SLL is not itself a grammar rejection. Retry
+        // from the beginning with a fresh parser and full LL prediction.
+        // A timeout is different: do not run the same expensive input twice.
+        var second = TryParse(false);
+        return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count,
+            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, attempts);
+    }
+
+    private sealed class CheckedTokenStream(ITokenSource source, CancellationToken ct) : CommonTokenStream(source)
+    {
+        private int checks;
+        public override IToken LT(int k)
+        {
+            if ((++checks & 255) == 0) ct.ThrowIfCancellationRequested();
+            return base.LT(k);
+        }
+        public override void Consume()
+        {
+            if ((++checks & 255) == 0) ct.ThrowIfCancellationRequested();
+            base.Consume();
+        }
+    }
+
+    private sealed class InstrumentedParser : SegGrammarParser
+    {
+        public DecisionSimulator Simulator { get; }
+        public InstrumentedParser(ITokenStream input, CancellationToken ct, bool sll) : base(input)
+        {
+            Simulator = new DecisionSimulator(this, ct);
+            Simulator.PredictionMode = sll ? Antlr4.Runtime.Atn.PredictionMode.SLL : Antlr4.Runtime.Atn.PredictionMode.LL;
+            Interpreter = Simulator;
+        }
+    }
+
+    // Instrument actual adaptive predictions, not just the parser rule
+    // stack. The timer can report a decision even while it has not returned.
+    private sealed class DecisionSimulator : ParserATNSimulator
+    {
+        private readonly CancellationToken ct;
+        private readonly string[] rules;
+        private readonly int[] calls;
+        private readonly long[] ticks;
+        private readonly long[] maxTicks;
+        private sealed record DecisionLocation(int Decision, string Rule, int Line, int Column, int Offset, long Started);
+        private DecisionLocation? last;
+        private bool predicting;
+        public DecisionSimulator(SegGrammarParser parser, CancellationToken ct)
+            : base(parser, parser.Atn, parser.Interpreter.decisionToDFA, new PredictionContextCache())
+        {
+            this.ct = ct;
+            rules = Enumerable.Range(0, parser.Atn.NumberOfDecisions)
+                .Select(i => parser.RuleNames[parser.Atn.GetDecisionState(i).ruleIndex]).ToArray();
+            calls = new int[rules.Length];
+            ticks = new long[rules.Length];
+            maxTicks = new long[rules.Length];
+        }
+
+        public override int AdaptivePredict(ITokenStream input, int decision, ParserRuleContext outerContext)
+        {
+            ct.ThrowIfCancellationRequested();
+            var token = input.LT(1);
+            long started = Stopwatch.GetTimestamp();
+            Volatile.Write(ref last, new DecisionLocation(decision, rules[decision], token.Line,
+                token.Column + 1, token.StartIndex, started));
+            Volatile.Write(ref predicting, true);
+            try { return base.AdaptivePredict(input, decision, outerContext); }
+            finally
+            {
+                long elapsed = Stopwatch.GetTimestamp() - started;
+                calls[decision]++;
+                ticks[decision] += elapsed;
+                maxTicks[decision] = Math.Max(maxTicks[decision], elapsed);
+                Volatile.Write(ref predicting, false);
+            }
+        }
+
+        public string LastLocation
+        {
+            get
+            {
+                var p = Volatile.Read(ref last);
+                return p == null ? "no-adaptive-decision" :
+                    $"decision={p.Decision} rule={p.Rule} line={p.Line} column={p.Column} offset={p.Offset}";
+            }
+        }
+
+        public void LogProgress(string mode)
+        {
+            var p = Volatile.Read(ref last);
+            if (p == null) return;
+            bool active = Volatile.Read(ref predicting);
+            Console.Error.WriteLine($"antlrProgress mode={mode} activeDecision={active} {LastLocation} sinceDecisionStartMs={Stopwatch.GetElapsedTime(p.Started).TotalMilliseconds:0}");
+        }
+
+        public IReadOnlyList<DecisionMetrics> Metrics() =>
+            Enumerable.Range(0, rules.Length).Where(i => calls[i] != 0)
+                .OrderByDescending(i => ticks[i]).Take(12)
+                .Select(i => new DecisionMetrics(i, rules[i], calls[i],
+                    ticks[i] * 1000.0 / Stopwatch.Frequency, maxTicks[i] * 1000.0 / Stopwatch.Frequency)).ToArray();
     }
 
     private sealed class ErrorCollector(List<SyntaxIssue> issues) : BaseErrorListener

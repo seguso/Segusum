@@ -42,3 +42,30 @@ A grammar smoke pass is only the entry criterion for the next tranche:
 the AST builder and differential AST/generated-C#/translation tests must
 still pass before replacing the current parser. A grammar mismatch must
 be investigated rather than changing the language silently.
+
+## Prediction diagnostics (7b)
+
+The initial grammar smoke passed the four fixtures, but the largest Litgir
+source did not finish in several minutes. This is not an acceptable production
+parser. The grammar itself is unchanged in this experiment: isolate the effect
+of SLL prediction with bail-on-error and a fresh LL fallback only on a syntax
+bail. A timeout does not retry the same input. Default cooperative budget is
+8 seconds per attempt; a hard 22-second worker-process deadline also covers
+an ATN computation that cannot observe cancellation. Each source gets its
+own process, so a failed source cannot prevent the remaining comparisons
+or the JSON report.
+
+The report records actual adaptive prediction decisions, rule names, calls,
+time, maximum duration, progress locations and worker output, as well as
+legacy declaration comparisons. Optional arguments after `--`:
+`--file ActionHandlers.seg`, `--mode ll`, `--budget-ms 8000`.
+These are cold, instrumented measurements (including adapter and parse tree
+construction, not AST building); not directly equivalent to warm production
+parser timings. Use the results to decide whether to restructure the grammar,
+retain the handwritten parser, or propose a minimal language change for
+approval. Do not migrate production based on a grammar-only pass.
+
+On an installation with NuGet.org disabled, restore this experimental project
+explicitly with `dotnet restore Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --source https://api.nuget.org/v3/index.json`,
+then use `dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore`.
+No global NuGet configuration is changed.

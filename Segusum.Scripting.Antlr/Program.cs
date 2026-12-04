@@ -19,6 +19,11 @@ var reportPath = Path.GetFullPath(Option("--report") ?? Path.Combine(Path.GetTem
 var root = Path.GetFullPath(Option("--root") ??
     new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
+var mode = Option("--mode") ?? "sll-ll";
+if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
+var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
+if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
+var hardLimitMs = checked(budgetMs * (mode == "ll" ? 1 : 2) + 6000);
 var files = new List<FileResult>();
 var failures = new List<string>();
 var timer = Stopwatch.StartNew();
@@ -33,11 +38,14 @@ FileResult Check(string path, string text)
     var legacyDeclarations = legacy.Document.Declarations.Select(d => d.Span.Start).ToArray();
     var result = new FileResult(path, text.Length, legacy.Document.WorldId, legacyDeclarations.Length,
         legacyTimer.Elapsed.TotalMilliseconds, legacy.Diagnostics.ToArray());
+    var antlrTimer = Stopwatch.StartNew();
     try
     {
-        var antlrTimer = Stopwatch.StartNew();
-        var parsed = AntlrFrontend.Parse(source);
+        var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs), llOnly: mode == "ll");
         antlrTimer.Stop();
+        result.PredictionMode = parsed.PredictionMode;
+        result.LexAndAdaptMs = parsed.LexAndAdaptMs;
+        result.Attempts = parsed.Attempts.ToArray();
         var starts = parsed.Tree.declaration().Select(d => d.Start.StartIndex).ToArray();
         result.AntlrMs = antlrTimer.Elapsed.TotalMilliseconds;
         result.TokenCount = parsed.TokenCount;
@@ -54,12 +62,98 @@ FileResult Check(string path, string text)
             parsed.SyntaxDiagnostics.Count == 0 && result.SameDeclarationOffsets &&
             string.Equals(result.AntlrWorld, legacy.Document.WorldId, StringComparison.Ordinal);
     }
-    catch (Exception ex) { result.Failure = ex.ToString(); }
+    catch (Exception ex)
+    {
+        result.Failure = ex.ToString();
+        result.TimedOut = ex is TimeoutException;
+        result.AntlrMs = antlrTimer.Elapsed.TotalMilliseconds;
+        Console.Error.WriteLine(result.Failure);
+    }
     Console.WriteLine($"{(result.Passed ? "PASS" : "FAIL")} declarations={result.LegacyDeclarations}/{result.AntlrDeclarations} " +
         $"legacy={result.LegacyMs:0.0}ms antlr={result.AntlrMs:0.0}ms errors={result.LegacyDiagnostics.Length}/{result.AntlrDiagnostics.Length}");
     foreach (var issue in result.AntlrDiagnostics.Take(8))
         Console.WriteLine($"  {issue.Line}:{issue.Column} {issue.Message}");
     return result;
+}
+
+// The parent launches one child per source. A cancellation check cannot
+// guarantee escape from a very expensive internal ATN closure; a hard
+// subprocess deadline guarantees that later files and the report survive.
+if (Option("--worker") is { } workerInput)
+{
+    var workerName = Option("--name") ?? workerInput;
+    var workerResult = Option("--worker-result") ?? throw new ArgumentException("Missing worker result path");
+    var result = Check(workerName, File.ReadAllText(workerInput));
+    File.WriteAllText(workerResult, JsonSerializer.Serialize(result));
+    return result.Passed ? 0 : 1;
+}
+
+FileResult CheckIsolated(string path, string content)
+{
+    Console.WriteLine("=== " + path + " ===");
+    string temp = Path.Combine(Path.GetTempPath(), "segusum-antlr-worker-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(temp);
+    var log = new List<string>();
+    var gate = new object();
+    var workerTimer = Stopwatch.StartNew();
+    FileResult Failed(string failure, bool timedOut)
+    {
+        // Obtain the baseline even when the child was forcibly stopped.
+        var baselineTimer = Stopwatch.StartNew();
+        var baseline = DslParser.Parse(new DslSource(path, content));
+        return new FileResult(path, content.Length, baseline.Document.WorldId,
+            baseline.Document.Declarations.Count, baselineTimer.Elapsed.TotalMilliseconds, baseline.Diagnostics.ToArray())
+        {
+            Failure = failure, TimedOut = timedOut, AntlrMs = workerTimer.Elapsed.TotalMilliseconds
+        };
+    }
+    try
+    {
+        var input = Path.Combine(temp, "source.seg");
+        var output = Path.Combine(temp, "result.json");
+        File.WriteAllText(input, content);
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { typeof(AntlrFrontend).Assembly.Location, "--worker", input,
+            "--name", path, "--worker-result", output, "--mode", mode, "--budget-ms", budgetMs.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+            psi.ArgumentList.Add(arg);
+        using var child = new Process { StartInfo = psi };
+        void Log(string? line)
+        {
+            if (line == null) return;
+            lock (gate) log.Add(line);
+            Console.WriteLine(line);
+        }
+        child.OutputDataReceived += (_, e) => Log(e.Data);
+        child.ErrorDataReceived += (_, e) => Log(e.Data);
+        if (!child.Start()) throw new InvalidOperationException("Could not start parser worker");
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+        FileResult result;
+        if (!child.WaitForExit(hardLimitMs))
+        {
+            Console.WriteLine($"TIMEOUT: hard worker deadline {hardLimitMs} ms reached");
+            try { child.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (child.HasExited) { }
+            child.WaitForExit();
+            result = Failed($"Worker exceeded hard deadline {hardLimitMs} ms; inspect workerLog for the last decision.", true);
+        }
+        else
+        {
+            // Drain the asynchronously captured output after the process exit.
+            child.WaitForExit();
+            result = File.Exists(output)
+                ? JsonSerializer.Deserialize<FileResult>(File.ReadAllText(output)) ?? Failed("Empty worker result", false)
+                : Failed("Worker exited without a result: exitCode=" + child.ExitCode, false);
+        }
+        result.WorkerElapsedMs = workerTimer.Elapsed.TotalMilliseconds;
+        lock (gate) result.WorkerLog = log.ToArray();
+        return result;
+    }
+    finally { Directory.Delete(temp, recursive: true); }
 }
 
 try
@@ -120,7 +214,7 @@ try
             """
     };
     foreach (var fixture in fixtures)
-        files.Add(Check("<fixture:" + fixture.Key + ">", fixture.Value));
+        files.Add(CheckIsolated("<fixture:" + fixture.Key + ">", fixture.Value));
 
     if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Litgir project directory not found: " + root);
     var paths = Directory.EnumerateFiles(root, "*.seg", SearchOption.AllDirectories)
@@ -128,8 +222,14 @@ try
             .Any(part => new[] { "bin", "obj", ".git", "node_modules" }.Contains(part, StringComparer.OrdinalIgnoreCase)))
         .OrderBy(p => p, StringComparer.Ordinal).ToArray();
     if (paths.Length == 0) throw new InvalidOperationException("No .seg sources in " + root);
+    var fileFilter = Option("--file");
+    if (fileFilter != null)
+    {
+        paths = paths.Where(path => string.Equals(Path.GetFileName(path), fileFilter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (paths.Length == 0) throw new InvalidOperationException("No matching .seg file: " + fileFilter);
+    }
     foreach (var path in paths)
-        files.Add(Check(path, File.ReadAllText(path)));
+        files.Add(CheckIsolated(path, File.ReadAllText(path)));
 }
 catch (Exception ex)
 {
@@ -140,7 +240,8 @@ var passed = files.Count > 4 && files.All(x => x.Passed) && failures.Count == 0;
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-7-grammar-only", totalMs = timer.Elapsed.TotalMilliseconds,
+    phase = "tranche-7-prediction-diagnostics", mode, budgetMs, hardLimitMs,
+    isolatedColdWorkers = true, totalMs = timer.Elapsed.TotalMilliseconds,
     files, failures, passed,
     summary = new { checkedFiles = files.Count, passedFiles = files.Count(x => x.Passed),
         failedFiles = files.Count(x => !x.Passed), legacyDeclarations = files.Sum(x => x.LegacyDeclarations),
@@ -187,4 +288,10 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public DeclarationDifference? FirstDifferentDeclaration { get; set; }
     public string? Failure { get; set; }
     public bool Passed { get; set; }
+    public bool TimedOut { get; set; }
+    public string? PredictionMode { get; set; }
+    public double LexAndAdaptMs { get; set; }
+    public double WorkerElapsedMs { get; set; }
+    public AntlrFrontend.AttemptMetrics[] Attempts { get; set; } = Array.Empty<AntlrFrontend.AttemptMetrics>();
+    public string[] WorkerLog { get; set; } = Array.Empty<string>();
 }

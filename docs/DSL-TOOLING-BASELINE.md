@@ -138,3 +138,16 @@ The next tranche adds the visitor mapping to Syntax.cs; only later can
 differential generated C#, translation, and diagnostic tests authorize
 replacement. Existing syntax remains unchanged. See
 Segusum.Scripting.Antlr/README.md for scope and known limitations.
+
+### Tranche 7b: bounded prediction experiment
+
+The initial ANTLR build succeeded; all four small fixtures passed. The first
+large file, ActionHandlers.seg, did not finish after 5–6 minutes. Do not switch
+the production parser on this evidence. Add SLL/bail with LL fallback on
+syntax failure, per-attempt cooperative cancellation and isolated hard
+worker deadlines. Record decision/rule-level prediction costs and progress.
+The grammar and author syntax are unchanged. Compare the resulting report
+before further grammar changes; if SLL still exhibits pathological costs,
+prefer a structural redesign or retain the handwritten parser over repeated
+local predicate patches. Adoption is conditional on measured performance,
+correctness, recovery and maintainability.
