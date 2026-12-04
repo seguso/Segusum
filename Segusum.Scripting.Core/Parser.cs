@@ -50,12 +50,20 @@ internal sealed class DslParserProfile
     }
 }
 
-public static class DslParser
+public static partial class DslParser
 {
     [ThreadStatic]
     internal static DslParserProfile? ActiveProfile;
 
     public static (DslDocument Document, IReadOnlyList<DslDiagnostic> Diagnostics) Parse(DslSource source, CancellationToken cancellationToken = default)
+        => ParseCore(source, cancellationToken, legacy: false);
+
+    // Explicitly for pre-migration fixtures and offline verification only.
+    // No production path retries the old grammar.
+    public static (DslDocument Document, IReadOnlyList<DslDiagnostic> Diagnostics) ParseLegacy(DslSource source, CancellationToken cancellationToken = default)
+        => ParseCore(source, cancellationToken, legacy: true);
+
+    private static (DslDocument Document, IReadOnlyList<DslDiagnostic> Diagnostics) ParseCore(DslSource source, CancellationToken cancellationToken, bool legacy)
     {
         var profile = new DslParserProfile();
         var allocatedBefore = GC.GetTotalMemory(false);
@@ -67,8 +75,9 @@ public static class DslParser
             var tokens = DslLexer.Lex(source, diagnostics, cancellationToken);
             lexerTimer.Stop();
             profile.AddPhase("lexer+token-list", lexerTimer.ElapsedTicks, tokens.Count);
-            var parser = new Parser(tokens, diagnostics, source.Text, profile, cancellationToken);
-            var document = profile.Measure("ParseDocument", parser.ParseDocument);
+            var document = legacy
+                ? profile.Measure("ParseDocument", new Parser(tokens, diagnostics, source.Text, profile, cancellationToken).ParseDocument)
+                : profile.Measure("ParseDocument", new ExplicitParser(tokens, diagnostics, source.Text, profile, cancellationToken).ParseDocument);
             var allocated = GC.GetTotalMemory(false) - allocatedBefore;
             if (string.Equals(Environment.GetEnvironmentVariable("SEGUSUM_DSL_PROFILE"), "1", StringComparison.Ordinal))
                 Console.Error.WriteLine($"dslParser path={source.Path} chars={source.Text.Length} lines={CountLines(source.Text)} tokens={tokens.Count} declarations={document.Declarations.Count} diagnostics={diagnostics.Count} managedMemoryDeltaBytes={allocated} profile={profile.Format()}");
