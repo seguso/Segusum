@@ -39,6 +39,21 @@ public sealed class OpenDocumentStoreTests
     }
 
     [Fact]
+    public void CapturedVersionsDoNotChangeWithLiveStore()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Captured.seg");
+        var store = new DslOpenDocumentStore();
+        store.Open(path, 1, "original");
+        var versions = store.CaptureVersions();
+        store.Change(path, 2, "edited");
+        Assert.Equal(1, versions[path]);
+        Assert.Equal(2, store.CaptureVersions()[path]);
+        store.Close(path);
+        Assert.Equal(1, versions[path]);
+        Assert.Empty(store.CaptureVersions());
+    }
+
+    [Fact]
     public void VersionsAreMonotonicAndEqualTextDoesNotInvalidateSemanticSnapshot()
     {
         var path = Path.Combine(Path.GetTempPath(), "Versioned.seg");

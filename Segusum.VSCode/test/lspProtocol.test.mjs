@@ -44,7 +44,7 @@ const git = (cwd, ...params) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 const report = { project, host, segusumCommit: git(repo, 'rev-parse', 'HEAD'), litgirCommit: git(root, 'rev-parse', 'HEAD'),
-  calls: [], checks: [], stderr: '', invalidation: {} };
+  calls: [], checks: [], stderr: '', invalidation: {}, concurrency: {} };
 const child = spawn('dotnet', [host, '--lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
 let buffer = Buffer.alloc(0), nextId = 1, fatal;
 const pending = new Map();
@@ -85,19 +85,26 @@ function send(message) {
   child.stdin.write(Buffer.concat([Buffer.from('Content-Length: ' + body.length + '\r\n\r\n', 'ascii'), body]));
 }
 function notify(method, params = {}) { send({ method, params }); }
-async function request(method, params = {}) {
+async function request(method, params = {}, options = {}) {
   const id = nextId++, start = performance.now();
   const response = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id); reject(new Error('Timeout: ' + method));
     }, 120_000);
     pending.set(id, { resolve, reject, timer });
-    try { send({ id, method, params }); }
+    try {
+      send({ id, method, params });
+      if (options.cancelImmediately) notify('$/cancelRequest', { id });
+    }
     catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
   });
   const result = response.result;
-  report.calls.push({ method, totalMs: performance.now() - start, error: response.error ?? null,
+  report.calls.push({ id, method, totalMs: performance.now() - start, error: response.error ?? null,
     ...(method === 'textDocument/completion' ? { count: result?.length } : { result }) });
+  if (options.expectedError != null) {
+    assert.equal(response.error?.code, options.expectedError, method + ' expected cancellation');
+    return response.error;
+  }
   if (response.error) throw new Error(method + ': ' + JSON.stringify(response.error));
   return result;
 }
@@ -257,6 +264,73 @@ try {
     check('structural change still reloads MSBuild and preserves open buffers');
   }
 
+  if (args.includes('--concurrency')) {
+    // Change the effective snapshot so completion must actually bind, not
+    // merely query an existing semantic workspace.
+    const coldA = movedA + '\n// tranche 5 cold snapshot\n';
+    const baseVersion = args.includes('--disk-fixtures') ? 6 : 2;
+    change(fixtureA, baseVersion + 1, coldA);
+    const coldQuery = at(fixtureA, coldA, edited);
+    assert.deepEqual(await request('textDocument/definition', coldQuery), moved);
+    async function waitForSemanticStart(offset) {
+      const start = performance.now();
+      while (!report.stderr.slice(offset).includes('lspSemantic lane=start method=completion')) {
+        if (fatal) throw fatal;
+        if (performance.now() - start > 10_000) throw new Error('Completion did not start semantic work');
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    }
+    const start = performance.now();
+    const logStart = report.stderr.length;
+    const completionId = nextId;
+    const slow = request('textDocument/completion', coldQuery);
+    // Attach a rejection handler before waiting for a log on the other stream.
+    void slow.catch(() => {});
+    await waitForSemanticStart(logStart);
+    const fastId = nextId;
+    const fastStart = performance.now();
+    const fast = await request('textDocument/definition', coldQuery);
+    report.concurrency.definitionMs = performance.now() - fastStart;
+    assert.deepEqual(fast, moved);
+    assert.ok((await slow).some(x => x.label === edited));
+    report.concurrency.totalMs = performance.now() - start;
+    const slowCall = report.calls.find(x => x.id === completionId);
+    const fastCall = report.calls.find(x => x.id === fastId);
+    report.concurrency.completionMs = slowCall.totalMs;
+    report.concurrency.definitionRespondedFirst = report.calls.indexOf(fastCall) < report.calls.indexOf(slowCall);
+    assert.ok(report.concurrency.definitionRespondedFirst, 'Fast F12 must overtake the in-flight cold completion');
+    check('fast definition overtakes an in-flight semantic completion');
+
+    // Explicit LSP cancellation, including requests that have not started.
+    await request('textDocument/completion', coldQuery, { cancelImmediately: true, expectedError: -32800 });
+    assert.deepEqual(await request('textDocument/definition', coldQuery), moved);
+    check('explicit request cancellation preserves host');
+
+    // A real document change must cancel completion on the old snapshot.
+    const newerA = coldA + '// obsolete completion snapshot\n';
+    change(fixtureA, baseVersion + 2, newerA);
+    const oldQuery = at(fixtureA, newerA, edited);
+    assert.deepEqual(await request('textDocument/definition', oldQuery), moved);
+    const cancelLogStart = report.stderr.length;
+    const obsoleteId = nextId;
+    const obsolete = request('textDocument/completion', oldQuery, { expectedError: -32800 });
+    void obsolete.catch(() => {});
+    await waitForSemanticStart(cancelLogStart);
+    change(fixtureA, baseVersion + 3, movedA);
+    assert.deepEqual(await request('textDocument/definition', query), moved);
+    await obsolete;
+    report.concurrency.obsoleteCompletionMs = report.calls.find(x => x.id === obsoleteId).totalMs;
+    check('document change cancels obsolete semantic work; current F12 remains correct');
+
+    const currentRefs = await request('textDocument/references', { ...query, context: { includeDeclaration: true } });
+    assert.ok(currentRefs.some(x => sameFile(x.uri, fixtureA)));
+    assert.ok(currentRefs.some(x => sameFile(x.uri, fixtureB)));
+    const currentRename = await request('textDocument/rename', { ...query, newName: renamed });
+    assert.equal(currentRename.documentChanges.find(x => sameFile(x.textDocument.uri, fixtureA)).textDocument.version, baseVersion + 3);
+    assert.equal(currentRename.documentChanges.find(x => sameFile(x.textDocument.uri, fixtureB)).textDocument.version, 4);
+    check('references and versioned rename remain coherent after cancellation');
+  }
+
   close(fixtureB);
   const gone = await request('textDocument/definition', query);
   assert.equal(gone, null);
@@ -281,6 +355,10 @@ try {
     assert.ok(report.invalidation.effectiveSnapshotReuses >= 2, 'Expected save/close reuse of the current text');
   }
   check('selective invalidation verified by actual MSBuild load count');
+  if (args.includes('--concurrency')) {
+    report.concurrency.fastLaneWhileSemanticActive = countLog(/lspQuery lane=fast[^\r\n]*activeSemantic=[1-9]\d*/g);
+    assert.ok(report.concurrency.fastLaneWhileSemanticActive >= 1, 'Expected fast lane to run concurrently');
+  }
   report.passed = true;
   console.log('LSP smoke test passed (' + report.checks.length + ' checks)');
 } catch (error) {

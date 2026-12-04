@@ -1,4 +1,4 @@
-# Segusum DSL VS Code extension (0.1.6)
+# Segusum DSL VS Code extension (0.1.7)
 
 The extension uses the official VS Code language client and the standard LSP
 stdio protocol. The C# server runs the shared parser, binder, and declaration
@@ -14,7 +14,7 @@ Open the Segusum repository root in VS Code and run **DSL: Build & Install Segus
 VSIX (LSP)**. Alternatively, in Segusum.VSCode run `npm run package:install`.
 This requires Node/npm, the .NET SDK, the existing `vsce` CLI and `code` on PATH.
 The script installs locked dependencies, builds TypeScript, publishes the LSP
-host into the VSIX in a separate Lsp configuration, and installs 0.1.6.
+host into the VSIX in a separate Lsp configuration, and installs 0.1.7.
 Reload the Litgir VS Code window after installation. No host-path configuration
 is needed. The old `segusum.toolingHostPath` setting is deprecated and ignored
 so that an older 0.1.4 host cannot accidentally be started with the new client;
@@ -54,7 +54,26 @@ and queries originating in C# may also trigger a deferred reload after a
 real DSL disk change, because Roslyn's generated C# can be stale. Ordinary
 DSL navigation/completion and purely DSL refactoring do not require this reload.
 Unsaved C# remains unsupported; the existing refactor guards remain in place.
-Semantic requests are still serialized (tranche 5).
+## Concurrent queries
+
+The LSP coordinator applies document updates in arrival order and captures
+immutable text/version/compilation snapshots. Unique F12 definitions run
+on the coordinator's navigation path, independently of the serialized
+semantic lane (completion, fallback definitions, references and rename).
+A change to the document set cancels outstanding old-snapshot requests;
+new completion requests cancel older completion work. Request deadlines
+start on receipt: 15 seconds for definition/completion/references and
+60 seconds for rename. Cancellation is cooperative; a Roslyn operation
+or cache access that cannot be interrupted may still take time to finish.
+Structural reloads, and the conservative generated-C# refactoring refresh,
+drain active requests before accessing or disposing the old compilation.
+The parser cache and Roslyn internals can still introduce short waits.
+
+Run **DSL: concurrent semantic snapshots Litgir (tranche 5)** to run the
+previous smoke checks and additional concurrent completion/F12,
+cancellation and versioned-rename checks. This includes the temporary
+disk fixture described above. The JSON report records completion and
+definition latencies, actual response order and lane activity.
 
 The previous baseline launch action remains available for legacy-protocol
 performance comparison.

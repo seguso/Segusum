@@ -59,3 +59,36 @@ Use **DSL: selective invalidation Litgir (tranche 4)** to verify actual
 MSBuild load count and collect timings. It runs the existing LSP smoke tests
 plus a unique temporary disk fixture (created exclusively, cleaned up in finally).
 Only startup and the explicit project notification should open MSBuild.
+
+## Tranche 5: ordered snapshots and concurrent navigation
+
+Tranche 4 observed on Litgir (8bec6f10): all 14 smoke checks passed;
+two MSBuild opens (initialization and the deliberately triggered
+structural reload), five DSL-only refreshes and two effective snapshot
+reuses. Unchanged-file notification followed by F12: 7.30 ms rather
+than 5142 ms in tranche 3. Already analyzed buffer save followed by
+F12: 1.77 ms; saved-buffer close followed by F12: 0.66 ms.
+The installed extension also passed the user's save/F12 check.
+
+Tranche 5 (0.1.7): a coordinator owns live document state and the
+navigation index; a separate serialized semantic lane consumes captured
+snapshots with immutable input text, compilation and version metadata.
+Semantic cache publication happens only after successful uncancelled
+construction. Rename ranges/versions are obtained from that captured
+snapshot, not from live buffers. LSP responses are framed under an
+output semaphore. Completion requests are coalesced by cancellation;
+document changes cancel old requests, and watched-file notifications
+conservatively cancel active requests before the next staged disk read.
+LSP deadlines begin on receipt (15 s, 60 s for rename). Binder traversal
+and Roslyn rename/validation honor cancellation where supported.
+Structural reloads and deferred generated-C# refactoring checks remain
+coordinator barriers. Fallback semantic definitions still use the
+semantic lane. This is intentionally not parallel binding or incremental
+binding (tranche 6). No syntax changes; legacy RPC remains available.
+
+Run **DSL: concurrent semantic snapshots Litgir (tranche 5)**. In addition
+to the tranche 4 tests, a cold completion must be overtaken by a valid
+F12, explicit cancellation must preserve host usability, and an edited
+snapshot must cancel its obsolete completion. References and versioned
+rename are verified afterwards. No artificial delay or simulated
+binding is used. The output JSON includes concurrency measurements.

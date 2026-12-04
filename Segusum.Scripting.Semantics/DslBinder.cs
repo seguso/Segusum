@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Segusum.Scripting.Core;
@@ -165,8 +166,18 @@ public sealed class DslBinder
         logicObj = GetTypeByMetadataName("Seg.LogicObj"); objective = GetTypeByMetadataName("Seg.Objective"); room = GetTypeByMetadataName("Seg.Room"); explanation = GetTypeByMetadataName("Seg.Explanation"); beforeRoomChangeInput = GetTypeByMetadataName("Seg.BeforeRoomChangeInput"); roomChangedInput = GetTypeByMetadataName("Seg.RoomChangedInput"); walkPath = GetTypeByMetadataName("Seg.WalkPath"); actionContext = GetTypeByMetadataName("Seg.ActionContext"); cutScene = GetTypeByMetadataName("Seg.CutScene");
         dateTime = compilation.GetSpecialType(SpecialType.System_DateTime); dateTimeNullable = compilation.GetSpecialType(SpecialType.System_Nullable_T).Construct(dateTime); textHandlerInput = GetTypeByMetadataName("Seg.TextHandlerInput");
     }
-    public void Bind(IReadOnlyList<DslDeclaration> declarations)
+    private CancellationToken bindCancellation;
+
+    public void Bind(IReadOnlyList<DslDeclaration> declarations, CancellationToken cancellationToken = default)
     {
+        bindCancellation = cancellationToken;
+        try { BindCore(declarations); }
+        finally { bindCancellation = default; }
+    }
+
+    private void BindCore(IReadOnlyList<DslDeclaration> declarations)
+    {
+        bindCancellation.ThrowIfCancellationRequested();
         var phase = Stopwatch.GetTimestamp();
         // Register every cycle-element symbol before binding any predicate.
         // Predicates may refer to a sibling declared later in the document;
@@ -175,6 +186,7 @@ public sealed class DslBinder
         // diagnostics.
         foreach (var declaration in declarations)
         {
+            bindCancellation.ThrowIfCancellationRequested();
             if (declaration is CycleElementDeclaration cycleElement)
             {
                 EnsureCycleElementGlobal(cycleElement.Id, cycleElement.IdSpan);
@@ -187,6 +199,7 @@ public sealed class DslBinder
         }
         foreach (var declaration in declarations)
         {
+            bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
                 case StateDeclaration state:
@@ -223,6 +236,7 @@ public sealed class DslBinder
         phase = Stopwatch.GetTimestamp();
         foreach (var declaration in declarations)
         {
+            bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
                 case StateDeclaration s: BindExpression(s.Initializer, new()); break;
@@ -245,6 +259,7 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateAfterActionExecuted", () => CheckDuplicateAfterActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateBeforeActionExecuted", () => CheckDuplicateBeforeActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
+        bindCancellation.ThrowIfCancellationRequested();
     }
 
     private static IReadOnlyList<DslStatement> DeclarationBody(DslDeclaration declaration) => declaration switch
@@ -262,6 +277,7 @@ public sealed class DslBinder
     {
         foreach (var statement in statements)
         {
+            bindCancellation.ThrowIfCancellationRequested();
             switch (statement)
             {
                 case AddCycleElementStatement add:
@@ -430,6 +446,7 @@ public sealed class DslBinder
         // binding any predicate so forward references retain CycleElemId type.
         foreach (var statement in statementArray)
         {
+            bindCancellation.ThrowIfCancellationRequested();
             switch (statement)
             {
                 case VariableDeclaration v:
@@ -631,6 +648,7 @@ public sealed class DslBinder
     }
     private ITypeSymbol? BindExpression(DslExpression expression, Dictionary<string, ITypeSymbol> scope, ITypeSymbol? contextualIt = null, ITypeSymbol? expectedType = null)
     {
+        bindCancellation.ThrowIfCancellationRequested();
         if (expression is ListExpression) model.ContextualTypes[expression] = expectedType;
         var type = profile.Measure("BindExpression", () => BindExpressionCore(expression, scope, contextualIt, expectedType));
         model.ExpressionTypes[expression] = type;

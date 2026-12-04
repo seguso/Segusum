@@ -1,12 +1,14 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Segusum.Scripting.Tooling;
 
 /// <summary>LSP 3.17 stdio transport for the existing C# semantic service.
-/// Only advertised capabilities are implemented. The reader remains available
-/// for cancellation while the single semantic worker preserves message order.</summary>
+/// The coordinator applies messages in order and captures query snapshots.
+/// Heavy queries run on a separate serialized semantic lane; unique definitions
+/// are answered directly. The reader remains available for cancellation.</summary>
 internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -15,7 +17,14 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
     private readonly Channel<Message> queue = Channel.CreateUnbounded<Message>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private bool initialized;
     private bool shutdown;
-    private sealed record Message(JsonElement? Id, string Method, JsonElement Params, CancellationTokenSource? Cancellation);
+    private readonly SemaphoreSlim responseGate = new(1, 1);
+    // Only the coordinator mutates active. Workers own their captured queries.
+    private readonly List<ActiveQuery> active = new();
+    private sealed record ActiveQuery(Message Message, Task Work);
+    private sealed record Message(JsonElement? Id, string Method, JsonElement Params,
+        CancellationTokenSource? Cancellation, long ReceivedAt);
+    private static bool IsQuery(string method) => method is "textDocument/definition" or
+        "textDocument/completion" or "textDocument/references" or "textDocument/rename";
     private sealed class LspError(int code, string message) : Exception(message) { public int Code { get; } = code; }
 
     internal async Task RunAsync()
@@ -43,13 +52,15 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                 if (id.HasValue)
                 {
                     cts = new CancellationTokenSource();
+                    // Budget starts at receipt, including coordinator and semantic queues.
+                    if (IsQuery(method)) cts.CancelAfter(TimeSpan.FromSeconds(method == "textDocument/rename" ? 60 : 15));
                     if (!pending.TryAdd(id.Value.GetRawText(), cts))
                     {
                         cts.Dispose();
                         continue;
                     }
                 }
-                await queue.Writer.WriteAsync(new Message(id, method, parameters, cts));
+                await queue.Writer.WriteAsync(new Message(id, method, parameters, cts, Stopwatch.GetTimestamp()));
             }
         }
         finally
@@ -59,32 +70,122 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
         }
     }
 
+    private async Task DrainAsync()
+    {
+        await Task.WhenAll(active.Select(x => x.Work));
+        active.Clear();
+    }
+
+    private static void Cancel(Message message)
+    {
+        try { message.Cancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CancelActive(Func<Message, bool> predicate)
+    {
+        foreach (var job in active)
+            if (!job.Work.IsCompleted && predicate(job.Message)) Cancel(job.Message);
+    }
+
     private async Task ProcessQueueAsync()
     {
-        await foreach (var message in queue.Reader.ReadAllAsync())
+        try
         {
-            try
+            await foreach (var message in queue.Reader.ReadAllAsync())
             {
-                var ct = message.Cancellation?.Token ?? CancellationToken.None;
-                ct.ThrowIfCancellationRequested();
-                var result = await DispatchAsync(message.Method, message.Params, ct);
-                ct.ThrowIfCancellationRequested();
-                if (message.Id.HasValue)
-                    await WriteAsync(new { jsonrpc = "2.0", id = message.Id.Value, result });
-            }
-            catch (Exception ex)
-            {
-                int code = ex switch { OperationCanceledException => -32800, LspError e => e.Code, _ => -32603 };
-                Console.Error.WriteLine($"LSP {message.Method}: {ex}");
-                if (message.Id.HasValue)
-                    await WriteAsync(new { jsonrpc = "2.0", id = message.Id.Value, error = new { code, message = ex.Message } });
-            }
-            finally
-            {
-                if (message.Id.HasValue) pending.TryRemove(message.Id.Value.GetRawText(), out _);
-                message.Cancellation?.Dispose();
+                active.RemoveAll(x => x.Work.IsCompleted);
+                bool dispatched = false;
+                try
+                {
+                    var ct = message.Cancellation?.Token ?? CancellationToken.None;
+                    ct.ThrowIfCancellationRequested();
+                    if (IsQuery(message.Method))
+                    {
+                        if (!initialized) throw new LspError(-32002, "Server not initialized.");
+                        if (shutdown) throw new LspError(-32600, "Server is shutting down.");
+                        if (!message.Id.HasValue) continue;
+                        // Obsolete completion work cannot queue up behind newer completion.
+                        // A single client consumes the latest completion result.
+                        if (message.Method == "textDocument/completion")
+                            CancelActive(x => x.Method == "textDocument/completion");
+
+                        var query = await PrepareQueryAsync(message, ct);
+                        ct.ThrowIfCancellationRequested();
+                        if (query == null || query.FastResult != null)
+                        {
+                            Console.Error.WriteLine($"lspQuery lane=fast method={message.Method} id={message.Id.Value.GetRawText()} elapsedMs={Stopwatch.GetElapsedTime(message.ReceivedAt).TotalMilliseconds:0.0} activeSemantic={active.Count(x => !x.Work.IsCompleted)}");
+                            await SendResultAsync(message, query == null ? null : FormatResult(query, message.Params, query.FastResult), ct);
+                        }
+                        else
+                        {
+                            // Task.Run is required even if the semantic semaphore is free:
+                            // building a workspace is synchronous CPU work.
+                            var work = Task.Run(() => CompleteQueryAsync(message, query));
+                            active.Add(new ActiveQuery(message, work));
+                            dispatched = true;
+                        }
+                    }
+                    else
+                    {
+                        if (message.Method == "shutdown") await DrainAsync();
+                        long before = host.LspOpenRevision;
+                        var result = await DispatchAsync(message.Method, message.Params, ct);
+                        // Text changes supersede captured requests. Disk notifications
+                        // are conservatively invalidating until their next staged read.
+                        if (before != host.LspOpenRevision ||
+                            (host.LspHasPendingDiskChanges &&
+                             (message.Method is "textDocument/didSave" or "workspace/didChangeWatchedFiles")))
+                            CancelActive(_ => true);
+                        ct.ThrowIfCancellationRequested();
+                        await SendResultAsync(message, result, ct);
+                    }
+                }
+                catch (Exception ex) { await SendErrorAsync(message, ex); }
+                finally
+                {
+                    if (!dispatched) Finish(message);
+                }
             }
         }
+        finally
+        {
+            // EOF/exit cannot dispose a context still used by a worker.
+            CancelActive(_ => true);
+            await DrainAsync();
+        }
+    }
+
+    private async Task CompleteQueryAsync(Message message, ToolingHost.LspPreparedQuery query)
+    {
+        try
+        {
+            var ct = message.Cancellation?.Token ?? CancellationToken.None;
+            var result = await host.ExecuteLspQueryAsync(query, ct);
+            ct.ThrowIfCancellationRequested();
+            await SendResultAsync(message, FormatResult(query, message.Params, result), ct);
+        }
+        catch (Exception ex) { await SendErrorAsync(message, ex); }
+        finally { Finish(message); }
+    }
+
+    private Task SendResultAsync(Message message, object? result, CancellationToken ct) =>
+        message.Id.HasValue
+            ? WriteAsync(new { jsonrpc = "2.0", id = message.Id.Value, result }, ct)
+            : Task.CompletedTask;
+
+    private async Task SendErrorAsync(Message message, Exception ex)
+    {
+        int code = ex switch { OperationCanceledException => -32800, LspError e => e.Code, _ => -32603 };
+        Console.Error.WriteLine($"LSP {message.Method}: {ex.Message}");
+        if (message.Id.HasValue)
+            await WriteAsync(new { jsonrpc = "2.0", id = message.Id.Value, error = new { code, message = ex.Message } });
+    }
+
+    private void Finish(Message message)
+    {
+        if (message.Id.HasValue) pending.TryRemove(message.Id.Value.GetRawText(), out _);
+        message.Cancellation?.Dispose();
     }
 
     private async Task<object?> DispatchAsync(string method, JsonElement p, CancellationToken ct)
@@ -106,7 +207,7 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                     definitionProvider = true, referencesProvider = true, renameProvider = true,
                     completionProvider = new { triggerCharacters = new[] { "." }, resolveProvider = false }
                 },
-                serverInfo = new { name = "Segusum Language Server", version = "0.1.6" }
+                serverInfo = new { name = "Segusum Language Server", version = "0.1.7" }
             };
         }
         if (!initialized) throw new LspError(-32002, "Server not initialized.");
@@ -144,23 +245,27 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                 foreach (var change in p.GetProperty("changes").EnumerateArray())
                     if (IsAuthorFileChange(change)) host.LspFileChanged(FilePath(change));
                 return null;
-            case "textDocument/definition":
-            case "textDocument/references":
-            case "textDocument/completion":
-            case "textDocument/rename":
-                break;
             default:
                 throw new LspError(-32601, "Method not supported: " + method);
         }
+    }
 
+    private Task<ToolingHost.LspPreparedQuery?> PrepareQueryAsync(Message message, CancellationToken ct)
+    {
+        var p = message.Params;
         string path = FilePath(p.GetProperty("textDocument"));
         var position = p.GetProperty("position");
         int line = position.GetProperty("line").GetInt32() + 1;
         int column = position.GetProperty("character").GetInt32() + 1;
-        var operation = method["textDocument/".Length..];
+        var operation = message.Method["textDocument/".Length..];
         var newName = operation == "rename" ? p.GetProperty("newName").GetString() : null;
-        var result = await host.LspQueryAsync(operation, path, line, column, newName, ct);
+        return host.PrepareLspQueryAsync(operation, path, line, column, newName, DrainAsync, ct);
+    }
+
+    private static object? FormatResult(ToolingHost.LspPreparedQuery query, JsonElement p, object? result)
+    {
         if (result == null) return null;
+        var operation = query.Method;
         var dto = JsonSerializer.SerializeToElement(result, JsonOptions);
         switch (operation)
         {
@@ -183,10 +288,10 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                     .GroupBy(x => x.GetProperty("path").GetString()!, StringComparer.OrdinalIgnoreCase)
                     .Select(group => new
                     {
-                        textDocument = new { uri = FileUri(group.Key), version = host.LspDocumentVersion(group.Key) },
+                        textDocument = new { uri = FileUri(group.Key), version = ToolingHost.LspDocumentVersion(query, group.Key) },
                         edits = group.Select(x => new
                         {
-                            range = host.LspEditRange(group.Key, x.GetProperty("start").GetInt32(), x.GetProperty("length").GetInt32()),
+                            range = ToolingHost.LspEditRange(query, group.Key, x.GetProperty("start").GetInt32(), x.GetProperty("length").GetInt32()),
                             newText = x.GetProperty("newText").GetString()
                         }).ToArray()
                     }).ToArray();
@@ -260,12 +365,19 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
         return document.RootElement.Clone();
     }
 
-    private async Task WriteAsync(object value)
+    private async Task WriteAsync(object value, CancellationToken ct = default)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
         var header = Encoding.ASCII.GetBytes("Content-Length: " + bytes.Length + "\r\n\r\n");
-        await output.WriteAsync(header.AsMemory());
-        await output.WriteAsync(bytes.AsMemory());
-        await output.FlushAsync();
+        await responseGate.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            // Once framing begins, finish it even if the request is cancelled.
+            await output.WriteAsync(header.AsMemory());
+            await output.WriteAsync(bytes.AsMemory());
+            await output.FlushAsync();
+        }
+        finally { responseGate.Release(); }
     }
 }

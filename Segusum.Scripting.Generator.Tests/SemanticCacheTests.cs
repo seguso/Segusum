@@ -68,6 +68,19 @@ public sealed class SemanticCacheTests
         Assert.Equal(1, indexes.RoomChangedIndexBuildCount);
     }
 
+    [Fact]
+    public void BinderHonorsCancellationBeforeBinding()
+    {
+        var compilation = CreateCompilation("using Seg; namespace Demo { public class Pinco : WorldBase { public Pinco() : base(\"game\") { } } }");
+        var world = compilation.GetTypeByMetadataName("Demo.Pinco")!;
+        var parsed = DslParser.Parse(new DslSource("A.seg", "world game\nstate a: int = 1\n"));
+        Assert.Empty(parsed.Diagnostics);
+        using var cts = new System.Threading.CancellationTokenSource();
+        cts.Cancel();
+        var binder = new DslBinder(compilation, world, _ => { });
+        Assert.Throws<OperationCanceledException>(() => binder.Bind(parsed.Document.Declarations, cts.Token));
+    }
+
     private static CSharpCompilation CreateCompilation(string source)
     {
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!

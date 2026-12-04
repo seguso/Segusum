@@ -2,7 +2,7 @@
   "name": "segusum-dsl",
   "displayName": "Segusum DSL",
   "description": "Segusum DSL semantic tooling",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "seguso",
   "engines": {
     "vscode": "^1.85.0"
@@ -78,7 +78,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./tsconfig.json",
-    "package:install": "npm run build:dev && vsce package --out segusum-dsl-0.1.6-dev.vsix && code --install-extension segusum-dsl-0.1.6-dev.vsix --force",
+    "package:install": "npm run build:dev && vsce package --out segusum-dsl-0.1.7-dev.vsix && code --install-extension segusum-dsl-0.1.7-dev.vsix --force",
     "test:cancellation": "npm run compile && node test/pendingRequests.test.mjs",
     "test:invalidation": "npm run compile && node test/invalidation.test.mjs",
     "test:semantic": "npm run compile && node test/semanticRequest.test.mjs",

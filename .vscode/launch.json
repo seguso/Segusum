@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: concurrent semantic snapshots Litgir (tranche 5)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "node Segusum.VSCode/test/lspProtocol.test.mjs --build --disk-fixtures --concurrency",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: selective invalidation Litgir (tranche 4)",
             "type": "node-terminal",
             "request": "launch",

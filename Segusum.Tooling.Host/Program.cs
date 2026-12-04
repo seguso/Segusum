@@ -195,8 +195,6 @@ internal sealed partial class ToolingHost
 
     private DslSemanticWorkspace Workspace(HostParams? parameters, CancellationToken cancellationToken)
     {
-        if (parameters?.UseDocumentStore == true)
-            return GetLspWorkspace(parameters, cancellationToken);
         if (context == null) throw new InvalidOperationException("Host is not initialized.");
         lock (semanticGate)
         {
@@ -252,8 +250,6 @@ internal sealed partial class ToolingHost
 
     private SemanticDefinition? TryIndexedDefinition(HostParams? p, CancellationToken ct)
     {
-        if (p?.UseDocumentStore == true)
-            return GetLspIndexedDefinition(p, ct);
         if (context == null || p?.Path is not string path ||
             !sourcesByPath.TryGetValue(NormalizePath(path), out var diskSource)) return null;
         var target = FindWorld(context.Compilation, p) ?? world;
@@ -449,6 +445,6 @@ internal sealed partial class ToolingHost
 }
 
 internal sealed record HostRequest(int Id, string Method, HostParams? Params);
-internal sealed record HostParams(string? Path = null, int? Line = null, int? Column = null, string? NewName = null, string? ProjectPath = null, int? RequestId = null, string? Text = null, bool UseDocumentStore = false);
+internal sealed record HostParams(string? Path = null, int? Line = null, int? Column = null, string? NewName = null, string? ProjectPath = null, int? RequestId = null, string? Text = null);
 internal sealed record HostResponse(int? Id, object? Result, HostError? Error, bool Started = false);
 internal sealed record HostError(string Code, string Message);

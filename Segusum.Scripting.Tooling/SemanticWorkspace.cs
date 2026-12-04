@@ -177,7 +177,7 @@ public sealed class DslSemanticWorkspace
         BinderConstructionMilliseconds = binderConstructionTimer.Elapsed.TotalMilliseconds;
         Console.Error.WriteLine($"semanticWorkspace phase=binderConstruction elapsed={binderConstructionTimer.Elapsed.TotalMilliseconds:0.0}ms");
         var bindTimer = Stopwatch.StartNew();
-        binder.Bind(declarations);
+        binder.Bind(declarations, cancellationToken);
         bindTimer.Stop();
         BinderMilliseconds = bindTimer.Elapsed.TotalMilliseconds;
         Console.Error.WriteLine($"semanticWorkspace phase=binderBind elapsed={bindTimer.Elapsed.TotalMilliseconds:0.0}ms profile={binder.Profile.Format()}");
@@ -355,7 +355,7 @@ public sealed class DslSemanticWorkspace
             if (workspaceSymbol == null)
                 return new RenameResult(Array.Empty<WorkspaceTextEdit>(), new[] { new DslDiagnostic("SEGTOOL003", "The C# symbol is not available in the Roslyn workspace.", new SourceSpan(path, 0, 0, line, column)) });
             var renamerTimer = Stopwatch.StartNew();
-            renamedSolution = Renamer.RenameSymbolAsync(roslynSolution, workspaceSymbol, newName, null, CancellationToken.None).GetAwaiter().GetResult();
+            renamedSolution = Renamer.RenameSymbolAsync(roslynSolution, workspaceSymbol, newName, null, cancellationToken).GetAwaiter().GetResult();
             renamerTimer.Stop();
             var extractionTimer = Stopwatch.StartNew();
             var changedDocumentIds = renamedSolution.GetChanges(roslynSolution).GetProjectChanges()
@@ -553,7 +553,7 @@ public sealed class DslSemanticWorkspace
             var project = renamedSolution.Projects.FirstOrDefault(p =>
                 worldLocation != null && p.Documents.Any(d => string.Equals(d.FilePath, worldLocation, StringComparison.OrdinalIgnoreCase)))
                 ?? renamedSolution.Projects.FirstOrDefault();
-            var renamedCompilation = project?.GetCompilationAsync().GetAwaiter().GetResult();
+            var renamedCompilation = project?.GetCompilationAsync(cancellationToken).GetAwaiter().GetResult();
             if (renamedCompilation == null)
                 return new[] { new DslDiagnostic("SEGTOOL004", "The renamed C# solution could not be compiled.", definition.Location.Span) };
             // Roslyn workspaces do not guarantee that an analyzer-backed source
@@ -564,9 +564,9 @@ public sealed class DslSemanticWorkspace
             // updated DSL is rebound below against its renamed symbols. This is
             // deliberately a source-origin filter, not an error-id suppression.
             renamedCompilation = RebuildGeneratedValidationCompilation(renamedCompilation, definition.CSharpSymbol!, newName);
-            var newErrors = renamedCompilation.GetDiagnostics()
+            var newErrors = renamedCompilation.GetDiagnostics(cancellationToken)
                 .Where(x => x.Severity == DiagnosticSeverity.Error).ToArray();
-            var oldErrorCounts = compilation.GetDiagnostics()
+            var oldErrorCounts = compilation.GetDiagnostics(cancellationToken)
                 .Where(x => x.Severity == DiagnosticSeverity.Error)
                 .GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
             var introducedError = newErrors.GroupBy(x => x.Id).FirstOrDefault(group => !oldErrorCounts.TryGetValue(group.Key, out var count) || group.Count() > count);
@@ -708,7 +708,7 @@ public sealed class DslSemanticWorkspace
         if (result.Count != 0) return result;
         var declarations = parseResults.Select(x => x.Document).SelectMany(x => x.Declarations).ToArray();
         var binder = new DslBinder(targetCompilation, targetWorld, result.Add);
-        binder.Bind(declarations);
+        binder.Bind(declarations, cancellationToken);
         return result;
     }
 

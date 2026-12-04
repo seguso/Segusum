@@ -17,6 +17,9 @@ public sealed class DslOpenDocumentStore
 
     public Document? Get(string path) => documents.GetValueOrDefault(Path.GetFullPath(path));
 
+    public IReadOnlyDictionary<string, int> CaptureVersions() =>
+        documents.ToDictionary(pair => pair.Key, pair => pair.Value.Version, StringComparer.OrdinalIgnoreCase);
+
     public void Open(string path, int version, string text)
     {
         path = Path.GetFullPath(path);
