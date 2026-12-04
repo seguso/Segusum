@@ -61,7 +61,7 @@ async function startClient(context: vscode.ExtensionContext, folder: vscode.Work
     command: 'dotnet', args: [dll, '--lsp'], transport: TransportKind.stdio,
     options: { cwd: root }
   };
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/*.{seg,cs,csproj}'));
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '**/{*.seg,*.cs,*.csproj,*.props,*.targets,*.sln,*.slnx,global.json,NuGet.Config,nuget.config,packages.lock.json}'));
   // LanguageClient owns document open/change/close synchronization, native
   // providers, process lifecycle, JSON-RPC framing and cancellation.
   const options: LanguageClientOptions = {
@@ -143,7 +143,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   status.text = 'Segusum: Idle'; status.show();
   context.subscriptions.push(output, status);
-  log('Segusum DSL 0.1.5 — LSP');
+  log('Segusum DSL 0.1.6 — selective invalidation');
   const prewarm = (document: vscode.TextDocument) => {
     if (document.languageId === 'segusum') void clientFor(context, document);
   };

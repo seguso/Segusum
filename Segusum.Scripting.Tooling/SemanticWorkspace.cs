@@ -61,6 +61,16 @@ public sealed class DslParseCache
                 return new DslParseResult(current.Document, current.Diagnostics);
             }
 
+            // Reuse a parsed buffer when saving it or opening unchanged text.
+            var alternate = overlay ? pathEntries.Disk : pathEntries.Overlay;
+            if (alternate != null && string.Equals(alternate.Text, source.Text, StringComparison.Ordinal))
+            {
+                if (overlay) pathEntries.Overlay = alternate; else pathEntries.Disk = alternate;
+                reused = true;
+                reusedCount++;
+                return new DslParseResult(alternate.Document, alternate.Diagnostics);
+            }
+
             var parsed = DslParser.Parse(source, cancellationToken);
             var next = new Entry(source.Text, parsed.Document, parsed.Diagnostics);
             if (overlay) pathEntries.Overlay = next; else pathEntries.Disk = next;
@@ -73,6 +83,11 @@ public sealed class DslParseCache
     public void Clear()
     {
         lock (gate) entries.Clear();
+    }
+
+    public void Remove(string path)
+    {
+        lock (gate) entries.Remove(NormalizePath(path));
     }
 
     private static string NormalizePath(string path) => Path.GetFullPath(path);
@@ -266,7 +281,7 @@ public sealed class DslSemanticWorkspace
     public SemanticDefinition? GetDefinition(string path, int line, int column)
         => GetBoundDefinition(path, line, column) ?? declarationIndex.Value.TryGetDefinition(path, line, column);
 
-    private SemanticDefinition? GetBoundDefinition(string path, int line, int column)
+    public SemanticDefinition? GetBoundDefinition(string path, int line, int column)
     {
         var totalTimer = Stopwatch.StartNew();
         var referenceTimer = Stopwatch.StartNew();

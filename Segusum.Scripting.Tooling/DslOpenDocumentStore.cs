@@ -39,6 +39,19 @@ public sealed class DslOpenDocumentStore
         if (documents.Remove(Path.GetFullPath(path))) Revision++;
     }
 
+    public static bool SameEffectiveSources(SourceSnapshot left, SourceSnapshot right)
+    {
+        if (left.Sources.Count != right.Sources.Count) return false;
+        for (int i = 0; i < left.Sources.Count; i++)
+        {
+            var a = left.Sources[i];
+            var b = right.Sources[i];
+            if (!string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(a.Text, b.Text, StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
     public SourceSnapshot Capture(IEnumerable<DslSource> diskSources)
     {
         var effective = diskSources.ToDictionary(x => Path.GetFullPath(x.Path), StringComparer.OrdinalIgnoreCase);

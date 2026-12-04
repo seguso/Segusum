@@ -38,3 +38,24 @@ The tranche 2 observed run (b68f7979) resolved all 15 definition calls through t
 The 0.1.5 extension uses vscode-languageclient 9.0.1. The C# host supports LSP 3.17 Content-Length framing and standard initialize/shutdown, full text document sync, definitions, completions, references and rename. The old newline protocol stays available only for legacy benchmark comparison and tests. The LSP host's document store includes all open file-backed SEG documents in the selected project, preserves them through disk reloads, rejects stale versions, and scopes snapshots by world. C# still uses the saved Roslyn compilation; client refactor guards require clean C# buffers. The single semantic worker and full MSBuild reload are deliberately retained for tranches 4 and 5. Diagnostics and tolerant syntax recovery remain later work.
 
 Run the new LSP smoke launch action before installing the VSIX. See Segusum.VSCode/README.md. No syntax changes and no changes to the compiler's binding rules in this tranche.
+
+## Tranche 4: selective disk invalidation
+
+Tranche 3 was smoke-tested against Litgir and the user confirmed F12, references,
+rename and completion in installed 0.1.5. The previous observed DSL notification
+caused a 5142 ms definition including a complete MSBuild reload.
+
+Tranche 4 (extension 0.1.6): coalesce DSL paths, read only those files, compare
+actual text, update the source inventory and world directives, and keep the
+current C# context. Preserve the LSP snapshot if its effective sources are
+unchanged (e.g. saving an already analyzed buffer), and reuse the AST across
+disk/overlay cache slots. C# and structural project changes still reload
+MSBuild. Because generated C# can be stale after a real DSL disk change, a
+subsequent C# query or cross-language/unknown-target refactoring may trigger
+a deferred reload. This conservative boundary is deliberate; no generator
+or grammar changes. The legacy RPC invalidation remains unchanged.
+
+Use **DSL: selective invalidation Litgir (tranche 4)** to verify actual
+MSBuild load count and collect timings. It runs the existing LSP smoke tests
+plus a unique temporary disk fixture (created exclusively, cleaned up in finally).
+Only startup and the explicit project notification should open MSBuild.

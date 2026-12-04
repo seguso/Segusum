@@ -1,4 +1,4 @@
-# Segusum DSL VS Code extension (0.1.5)
+# Segusum DSL VS Code extension (0.1.6)
 
 The extension uses the official VS Code language client and the standard LSP
 stdio protocol. The C# server runs the shared parser, binder, and declaration
@@ -14,7 +14,7 @@ Open the Segusum repository root in VS Code and run **DSL: Build & Install Segus
 VSIX (LSP)**. Alternatively, in Segusum.VSCode run `npm run package:install`.
 This requires Node/npm, the .NET SDK, the existing `vsce` CLI and `code` on PATH.
 The script installs locked dependencies, builds TypeScript, publishes the LSP
-host into the VSIX in a separate Lsp configuration, and installs 0.1.5.
+host into the VSIX in a separate Lsp configuration, and installs 0.1.6.
 Reload the Litgir VS Code window after installation. No host-path configuration
 is needed. The old `segusum.toolingHostPath` setting is deprecated and ignored
 so that an older 0.1.4 host cannot accidentally be started with the new client;
@@ -29,12 +29,35 @@ overriding the C# language extension's own providers.
 Run **DSL: LSP smoke test Litgir (tranche 3)** from the Segusum repository.
 It builds the host in the separate Benchmark configuration and exercises
 standard LSP messages directly against Litgir. It opens two virtual unsaved
-documents, tests changes and stale versions, reloads the disk workspace,
-checks definition/references/completion/versioned rename, then closes the
-documents. No game files are modified. A JSON report is printed at the end.
+documents, tests changes and stale versions, checks unchanged disk notifications,
+definition/references/completion/versioned rename, then closes the documents.
+No game files are modified by this default test.
+
+Run **DSL: selective invalidation Litgir (tranche 4)** for the expanded test.
+It additionally creates one uniquely named temporary .seg in Gameplay, tests
+create/change/save/close/external change/delete and an unchanged project-file
+notification to exercise a structural reload. It removes the temporary file
+in finally; no existing game file is overwritten. Avoid running a game build
+during the test. The report verifies the number of actual MSBuild loads and
+records individual timings. If forcibly terminated, remove the temporary file
+named "Lsp tranche4 disk fixture ... .seg" if it remains.
+
+## Invalidation
+
+DSL save/watch events are coalesced by path and read on the next semantic query.
+Unchanged text does not invalidate anything. Saving already analyzed open text
+preserves the declaration index and bound model; cached ASTs are reusable across
+disk and overlay slots. Real disk changes update the source inventory and world
+directives without reopening MSBuild. C# changes and watched project/build
+configuration changes still reopen MSBuild. Cross-language references/rename
+and queries originating in C# may also trigger a deferred reload after a
+real DSL disk change, because Roslyn's generated C# can be stale. Ordinary
+DSL navigation/completion and purely DSL refactoring do not require this reload.
+Unsaved C# remains unsupported; the existing refactor guards remain in place.
+Semantic requests are still serialized (tranche 5).
+
 The previous baseline launch action remains available for legacy-protocol
-performance comparison. Invalidation is still a full MSBuild reload;
-semantic requests are still serialized in this tranche.
+performance comparison.
 
 ## Development
 

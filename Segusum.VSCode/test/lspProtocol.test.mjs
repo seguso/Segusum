@@ -1,5 +1,6 @@
 // Real LSP stdio smoke test against a sibling Litgir checkout.
-// Two virtual .seg files are synchronized; nothing is written to the game.
+// Default: read-only virtual files. --disk-fixtures additionally creates
+// one unique temporary .seg file and removes it in finally.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,12 +37,14 @@ const fixtureA = path.join(root, 'Gameplay', 'Lsp tranche3 caller test.seg');
 const fixtureB = path.join(root, 'Gameplay', 'Lsp tranche3 definition test.seg');
 assert.ok(!fs.existsSync(fixtureA) && !fs.existsSync(fixtureB), 'Fixture file names already exist on disk');
 const reportPath = path.resolve(option('--report', path.join(os.tmpdir(), 'segusum-lsp-smoke-' + Date.now() + '.json')));
+const diskFixture = path.join(root, 'Gameplay', 'Lsp tranche4 disk fixture ' + process.pid + '-' + Date.now() + '.seg');
+let ownsDiskFixture = false;
 const git = (cwd, ...params) => {
   const r = spawnSync('git', params, { cwd, encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : null;
 };
 const report = { project, host, segusumCommit: git(repo, 'rev-parse', 'HEAD'), litgirCommit: git(root, 'rev-parse', 'HEAD'),
-  calls: [], checks: [], stderr: '' };
+  calls: [], checks: [], stderr: '', invalidation: {} };
 const child = spawn('dotnet', [host, '--lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
 let buffer = Buffer.alloc(0), nextId = 1, fatal;
 const pending = new Map();
@@ -111,6 +114,18 @@ function at(file, text, name) {
   return { textDocument: { uri: uri(file) }, position: { line: before.split('\n').length - 1, character: offset - before.lastIndexOf('\n') - 1 } };
 }
 function check(label) { report.checks.push(label); console.log('PASS ' + label); }
+const countLog = pattern => (report.stderr.match(pattern) ?? []).length;
+const reloadCount = () => countLog(/initialize phase=msbuild-project-opened/g);
+const buildCount = () => countLog(/definitionIndex lsp buildMs=/g);
+const semanticCount = () => countLog(/semanticWorkspace phase=binderBind/g);
+const watched = (file, type) => notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uri(file), type }] });
+const saved = file => notify('textDocument/didSave', { textDocument: { uri: uri(file) } });
+async function measuredDefinition(label, query) {
+  const started = performance.now();
+  const result = await request('textDocument/definition', query);
+  report.invalidation[label] = performance.now() - started;
+  return result;
+}
 const original = 'lspTranche3FixtureTarget';
 const edited = 'lspTranche3FixtureMoved';
 const renamed = 'lspTranche3FixtureRenamed';
@@ -154,11 +169,14 @@ try {
   assert.equal(moved.range.start.character, 4);
   check('both dirty buffers used; stale version ignored; UTF-8 framing');
 
-  // Coalesced file-watch invalidation must retain open documents.
-  notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uri(gameSource), type: 2 }] });
-  const afterInvalidate = await request('textDocument/definition', at(fixtureA, movedA, edited));
+  // Duplicate, unchanged disk notifications must retain the complete cache.
+  watched(gameSource, 2);
+  watched(gameSource, 2);
+  const afterInvalidate = await measuredDefinition('unchangedDslNotificationMs', at(fixtureA, movedA, edited));
   assert.deepEqual(afterInvalidate, moved);
-  check('open buffers survive a disk workspace reload');
+  // stderr and stdout are separate streams: use the final report for exact
+  // log counts after the host has exited, rather than a timing threshold.
+  check('duplicate DSL notifications preserve open buffers');
 
   const query = at(fixtureA, movedA, edited);
   const references = await request('textDocument/references', { ...query, context: { includeDeclaration: true } });
@@ -183,6 +201,62 @@ try {
   assert.equal(rename.documentChanges.length, 2);
   check('rename returns versioned edits for both files (not applied)');
 
+  if (args.includes('--disk-fixtures')) {
+    // Use a unique new file, never overwrite an existing game source. No
+    // external file watcher is needed: deliver the same LSP notifications.
+    const diskName = 'lspTranche4DiskFixtureTarget';
+    const changedName = 'lspTranche4DiskFixtureChanged';
+    const diskText = declarationText(diskName);
+    const changedText = 'world game\n\n' + declarationText(changedName).split('\n').slice(1).join('\n');
+    fs.writeFileSync(diskFixture, diskText, { flag: 'wx' });
+    ownsDiskFixture = true;
+    watched(diskFixture, 1);
+    const a3 = callerText(diskName);
+    change(fixtureA, 3, a3);
+    const created = await measuredDefinition('createdDslFileMs', at(fixtureA, a3, diskName));
+    assert.ok(created && sameFile(created.uri, diskFixture));
+    check('new disk DSL file is indexed without reopening project');
+
+    open(diskFixture, 1, diskText);
+    change(diskFixture, 2, changedText);
+    const a4 = callerText(changedName);
+    change(fixtureA, 4, a4);
+    const changedQuery = at(fixtureA, a4, changedName);
+    const dirty = await measuredDefinition('dirtyDslFileMs', changedQuery);
+    assert.ok(dirty && sameFile(dirty.uri, diskFixture));
+    assert.equal(dirty.range.start.line, 2);
+    // Warm both caches before the save. The save must not cause another bind.
+    const refsBeforeSave = await request('textDocument/references', { ...changedQuery, context: { includeDeclaration: true } });
+    assert.ok(refsBeforeSave.some(x => sameFile(x.uri, diskFixture)));
+    fs.writeFileSync(diskFixture, changedText);
+    saved(diskFixture);
+    watched(diskFixture, 2);
+    watched(diskFixture, 2);
+    assert.deepEqual(await measuredDefinition('savedDslFileMs', changedQuery), dirty);
+    assert.deepEqual(await request('textDocument/references', { ...changedQuery, context: { includeDeclaration: true } }), refsBeforeSave);
+    close(diskFixture);
+    assert.deepEqual(await measuredDefinition('closedSavedDslFileMs', changedQuery), dirty);
+    check('saving and closing an already analyzed DSL buffer preserve results');
+
+    // Closed-file edits are read from disk even if the buffer is not open.
+    fs.writeFileSync(diskFixture, diskText);
+    watched(diskFixture, 2);
+    change(fixtureA, 5, a3);
+    assert.deepEqual(await measuredDefinition('externallyChangedDslFileMs', at(fixtureA, a3, diskName)), created);
+    fs.unlinkSync(diskFixture);
+    ownsDiskFixture = false;
+    watched(diskFixture, 3);
+    assert.equal(await measuredDefinition('deletedDslFileMs', at(fixtureA, a3, diskName)), null);
+    check('external DSL edits and deletion update closed-file index');
+
+    // Restore the original dirty fixture query and force a structural reload
+    // with an unchanged project-file notification, without editing the project.
+    change(fixtureA, 6, movedA);
+    watched(project, 2);
+    assert.deepEqual(await measuredDefinition('structuralReloadMs', query), moved);
+    check('structural change still reloads MSBuild and preserves open buffers');
+  }
+
   close(fixtureB);
   const gone = await request('textDocument/definition', query);
   assert.equal(gone, null);
@@ -195,6 +269,18 @@ try {
   child.stdin.end();
   await closed;
   assert.equal(child.exitCode, 0);
+  report.invalidation.msbuildLoads = reloadCount();
+  report.invalidation.dslOnlyRefreshes = countLog(/lspInvalidation route=dsl-only/g);
+  report.invalidation.effectiveSnapshotReuses = countLog(/lspSnapshot route=reuse-effective-text/g);
+  report.invalidation.indexBuilds = buildCount();
+  report.invalidation.semanticBuilds = semanticCount();
+  assert.equal(report.invalidation.msbuildLoads, args.includes('--disk-fixtures') ? 2 : 1,
+    'Only initialization and the explicit structural change may open MSBuild');
+  assert.ok(report.invalidation.dslOnlyRefreshes >= 1);
+  if (args.includes('--disk-fixtures')) {
+    assert.ok(report.invalidation.effectiveSnapshotReuses >= 2, 'Expected save/close reuse of the current text');
+  }
+  check('selective invalidation verified by actual MSBuild load count');
   report.passed = true;
   console.log('LSP smoke test passed (' + report.checks.length + ' checks)');
 } catch (error) {
@@ -205,6 +291,13 @@ try {
 } finally {
   if (child.exitCode == null && child.signalCode == null) child.kill();
   await closed;
+  if (ownsDiskFixture) {
+    try { fs.unlinkSync(diskFixture); } catch (error) {
+      report.cleanupFailure = String(error);
+      report.passed = false;
+      process.exitCode = 1;
+    }
+  }
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
   console.log('LSP smoke report: ' + reportPath);
 }

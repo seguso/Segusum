@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Segusum.Scripting.Tooling;
 
 /// <summary>LSP 3.17 stdio transport for the existing C# semantic service.
 /// Only advertised capabilities are implemented. The reader remains available
@@ -105,7 +106,7 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                     definitionProvider = true, referencesProvider = true, renameProvider = true,
                     completionProvider = new { triggerCharacters = new[] { "." }, resolveProvider = false }
                 },
-                serverInfo = new { name = "Segusum Language Server", version = "0.1.5" }
+                serverInfo = new { name = "Segusum Language Server", version = "0.1.6" }
             };
         }
         if (!initialized) throw new LspError(-32002, "Server not initialized.");
@@ -137,11 +138,11 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                 host.LspClose(FilePath(p.GetProperty("textDocument")));
                 return null;
             case "textDocument/didSave":
-                if (host.OwnsDslDocument(FilePath(p.GetProperty("textDocument")))) host.LspInvalidateDisk();
+                host.LspFileChanged(FilePath(p.GetProperty("textDocument")));
                 return null;
             case "workspace/didChangeWatchedFiles":
-                if (p.GetProperty("changes").EnumerateArray().Any(IsAuthorFileChange))
-                    host.LspInvalidateDisk();
+                foreach (var change in p.GetProperty("changes").EnumerateArray())
+                    if (IsAuthorFileChange(change)) host.LspFileChanged(FilePath(change));
                 return null;
             case "textDocument/definition":
             case "textDocument/references":
@@ -198,8 +199,7 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
     private static bool IsAuthorFileChange(JsonElement change)
     {
         var path = FilePath(change);
-        if (!new[] { ".seg", ".cs", ".csproj" }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-            return false;
+        if (!DslDiskChanges.IsWatchedFile(path)) return false;
         return !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part =>
             new[] { "bin", "obj", "node_modules", ".git" }.Contains(part, StringComparer.OrdinalIgnoreCase));
     }
