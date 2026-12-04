@@ -47,10 +47,10 @@ public sealed class DslDeclarationIndex
         if (!callSites.TryGetValue(path, out var sites))
         {
             var calls = new List<CallExpression>();
-            foreach (var declaration in document.Parsed.Document.Declarations)
+            foreach (var rootDeclaration in document.Parsed.Document.Declarations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (var node in Descendants(declaration, cancellationToken))
+                foreach (var node in Descendants(rootDeclaration, cancellationToken))
                     if (node is CallExpression { Receiver: null } call &&
                         call.Name is not ("not-seen-recently" or "was-seen-at-least-once"))
                         calls.Add(call);
