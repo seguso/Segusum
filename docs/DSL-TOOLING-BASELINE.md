@@ -119,3 +119,22 @@ snapshots, equivalence of completion names/references, binding profiles
 and generated C# output presence. Unit tests compare diagnostics, bound
 references and completion names with/without shared caches and across
 different worlds. No DSL grammar changes.
+
+## Tranche 7: experimental ANTLR grammar
+
+Tranche 6 passed 19 smoke checks, including median 239 ms completion
+after new snapshots; generated trees returned to two and mikeHelper=True.
+The user confirmed installed 0.1.8 works. Full incremental binding is
+deferred because the measured shared-cache solution is sufficient.
+
+The new standalone Segusum.Scripting.Antlr project builds an ANTLR 4 grammar
+against the existing lexer token stream. This isolates parser migration from
+lexical changes and preserves UTF-16 source spans. No production project
+references the experimental frontend. Run **DSL: ANTLR grammar Litgir
+(tranche 7)** for a read-only comparison of four syntax fixtures and the
+consumer .seg corpus. Compare diagnostics, world ID, declaration counts and
+declaration start offsets; these are not a substitute for AST equivalence.
+The next tranche adds the visitor mapping to Syntax.cs; only later can
+differential generated C#, translation, and diagnostic tests authorize
+replacement. Existing syntax remains unchanged. See
+Segusum.Scripting.Antlr/README.md for scope and known limitations.
