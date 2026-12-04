@@ -231,3 +231,11 @@ dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --co
 ```
 
 The experimental grammar now requires `[from items x where (predicate) select expression]`. `exists` and the space-separated call syntax remain unchanged. The `selectBoundary` argument and its predicates have been removed from the grammar. The AST visitor retains the existing ParenthesizedExpression node and opening-token span. The runner migrates the existing files in memory, checks original vs migrated AST (only added WHERE wrappers and relocated spans allowed), checks idempotence, and alternates the legacy and ANTLR parser on identical grouped sources with strict AST/span checks. Negative fixtures are fed directly to ANTLR without migration to verify rejection. No game files or production parser are changed. The 8d original-vs-grouped A/B is available at commit `97e5693c`; the old `--grouped-where` flag is now an alias for the new profiling run.
+
+## Tranche 8f.1: explicit calls syntax characterization
+
+```powershell
+dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore -- --explicit-calls
+```
+
+A separate experimental grammar (`ExplicitCalls.g4`) recognizes `(f x y (g z))`, zero-argument `(f)` / `(actor.method)`, parenthesized call statements, and named arguments `name=value`. Bare names and member accesses remain values. The test checks invocation structure and rejects the previous call syntax. The WHERE delimiter is separate from call delimiters: `where (x.isHere)` for a value, `where ((x.isHere))` for a zero-argument call. Compound argument expressions are explicitly grouped. This probe is syntax-only: no migration, AST/binder or performance claims yet. The earlier frontend remains the differential reference; its list literal branch now rejects initial FROM so malformed comprehensions cannot be accepted as ordinary lists. Run `--syntax-profile` separately for the existing corpus and rejection checks.

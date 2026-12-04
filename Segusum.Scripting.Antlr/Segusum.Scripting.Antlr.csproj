@@ -15,5 +15,10 @@
       <Visitor>true</Visitor>
       <Listener>false</Listener>
     </Antlr4>
+    <Antlr4 Include="ExplicitCalls.g4">
+      <Package>Segusum.Scripting.Antlr.Generated</Package>
+      <Visitor>false</Visitor>
+      <Listener>false</Listener>
+    </Antlr4>
   </ItemGroup>
 </Project>

@@ -19,6 +19,8 @@ string? Option(string name)
 
 var reportPath = Path.GetFullPath(Option("--report") ?? Path.Combine(Path.GetTempPath(),
     "segusum-antlr-grammar-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ".json"));
+if (args.Contains("--explicit-calls", StringComparer.Ordinal))
+    return ExplicitCallProbe.Run(reportPath);
 var root = Path.GetFullPath(Option("--root") ??
     new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");

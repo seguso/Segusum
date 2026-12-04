@@ -132,7 +132,7 @@ argumentAtom
     ;
 listValue
     : LBRACKET (FROM collection word WHERE LPAREN expression[true] RPAREN SELECT expression[true]
-               | (expression[true] (COMMA expression[true])* COMMA?)?) RBRACKET
+               | {TokenStream.LA(1) != FROM}? (expression[true] (COMMA expression[true])* COMMA?)?) RBRACKET
     ;
 collection : simpleAtom (DOT word)* ;
 
