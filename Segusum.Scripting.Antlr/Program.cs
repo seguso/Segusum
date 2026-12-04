@@ -182,6 +182,7 @@ FileResult Check(string path, string text)
     }
     catch (Exception ex)
     {
+        result.Passed = false;
         result.Failure = ex.ToString();
         result.TimedOut = ex is TimeoutException;
         result.AntlrMs = antlrTimer.Elapsed.TotalMilliseconds;
