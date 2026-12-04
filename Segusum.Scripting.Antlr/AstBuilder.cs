@@ -356,7 +356,8 @@ internal sealed class AstBuilder(DslSource source, IReadOnlyList<DslToken> origi
         if (!Has(c, FROM)) return new ListExpression(exprs.Select(Expression).ToArray(), Span(c));
         var item = Required<WordContext>(c);
         return new ListComprehensionExpression(Collection(Required<CollectionContext>(c)), item.Start.Text,
-            Expression(exprs[0]), Expression(exprs[1]), Span(c)) { ItemSpan = Span(item) };
+            new ParenthesizedExpression(Expression(exprs[0]), Span(Token(c, LPAREN))),
+            Expression(exprs[1]), Span(c)) { ItemSpan = Span(item) };
     }
 
     private IReadOnlyList<DslArgument> Arguments(ParserRuleContext c)

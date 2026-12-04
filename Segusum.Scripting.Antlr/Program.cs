@@ -25,14 +25,16 @@ var root = Path.GetFullPath(Option("--root") ??
 // SLL with LL fallback is the best aggregate result so far.
 var mode = Option("--mode") ?? "sll-ll";
 var syntaxProfile = args.Contains("--syntax-profile", StringComparer.Ordinal);
-var groupedWhere = args.Contains("--grouped-where", StringComparer.Ordinal);
+// The 8d A/B control is preserved in commit 97e5693c. With the new
+// grammar only grouped input is valid; the old flag is a compatibility alias.
+if (args.Contains("--grouped-where", StringComparer.Ordinal)) syntaxProfile = true;
 if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
 var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
 if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
 var warmRuns = int.Parse(Option("--warm-runs") ?? "5", System.Globalization.CultureInfo.InvariantCulture);
 if (warmRuns < 0 || warmRuns > 20) throw new ArgumentOutOfRangeException("--warm-runs");
 // Keep the old 22 s hard deadline by default, including all warm repetitions.
-var hardLimitMs = checked((budgetMs * 2 + 6000) * (syntaxProfile || groupedWhere ? 3 : 1));
+var hardLimitMs = checked((budgetMs * 2 + 6000) * (syntaxProfile ? 3 : 1));
 var files = new List<FileResult>();
 var failures = new List<string>();
 var timer = Stopwatch.StartNew();
@@ -40,15 +42,45 @@ var timer = Stopwatch.StartNew();
 FileResult Check(string path, string text)
 {
     Console.WriteLine("Parsing " + path);
-    var source = new DslSource(path, text);
+    var original = new DslSource(path, text);
+    var originalParse = DslParser.Parse(original);
+    GroupedWhereExperiment.Verified migration;
+    DslSource source;
+    try
+    {
+        if (originalParse.Diagnostics.Count != 0)
+            throw new InvalidOperationException("Original source failed legacy parsing.");
+        var grouped = GroupedWhereExperiment.Group(original, originalParse.Document);
+        source = new DslSource(path, grouped.Text);
+        var migrated = DslParser.Parse(source);
+        var comparison = AstComparison.Compare(originalParse.Document, migrated.Document, groupedWhereMigration: true);
+        if (migrated.Diagnostics.Count != 0 || !comparison.Equal)
+            throw new InvalidOperationException("WHERE migration changed AST: " + JsonSerializer.Serialize(comparison));
+        var verified = GroupedWhereExperiment.Group(source, migrated.Document);
+        if (verified.Queries != grouped.Queries || verified.Edits.Length != 0)
+            throw new InvalidOperationException("WHERE migration incomplete or not idempotent.");
+        migration = new(text.Length, grouped.Queries, grouped.AlreadyGrouped, grouped.Edits, comparison);
+        if (path == "<fixture:query-migration-branches-and-raw-text>" &&
+            (migration.Queries != 3 || migration.AlreadyGrouped != 1 || migration.Edits.Length != 2))
+            throw new InvalidOperationException("Expected 3 comprehension queries, 1 already grouped and 2 edits.");
+    }
+    catch (Exception ex)
+    {
+        return new FileResult(path, text.Length, originalParse.Document.WorldId,
+            originalParse.Document.Declarations.Count, 0, originalParse.Diagnostics.ToArray())
+        { Failure = "WHERE migration failed: " + ex, LegacyStatements = CountLegacyStatements(originalParse.Document) };
+    }
+    // Both timed parsers receive exactly the same transformed source.
+    // The transformation and its checks are never timed.
     var legacyTimer = Stopwatch.StartNew();
     var legacy = DslParser.Parse(source);
     legacyTimer.Stop();
     var legacyDeclarations = legacy.Document.Declarations.Select(d => d.Span.Start).ToArray();
-    var result = new FileResult(path, text.Length, legacy.Document.WorldId, legacyDeclarations.Length,
+    var result = new FileResult(path, source.Text.Length, legacy.Document.WorldId, legacyDeclarations.Length,
         legacyTimer.Elapsed.TotalMilliseconds, legacy.Diagnostics.ToArray())
     {
-        LegacyStatements = CountLegacyStatements(legacy.Document)
+        LegacyStatements = CountLegacyStatements(legacy.Document),
+        WhereMigration = migration
     };
     var antlrTimer = Stopwatch.StartNew();
 
@@ -75,6 +107,8 @@ FileResult Check(string path, string text)
         var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         CheckLegacy(p.Document, p.Diagnostics);
+        if (!AstComparison.Compare(legacy.Document, p.Document, 1).Equal)
+            throw new InvalidOperationException("Warm legacy AST mismatch: " + path);
         return new TimingSample(elapsed, bytes, null);
     }
     TimingSample RunAntlr(bool? llOnly = null)
@@ -90,7 +124,7 @@ FileResult Check(string path, string text)
         var comparison = AstComparison.Compare(legacy.Document, ast, 1);
         if (!comparison.Equal)
             throw new InvalidOperationException("Warm AST mismatch: " + JsonSerializer.Serialize(comparison));
-        return new TimingSample(elapsed, bytes, p.LexAndAdaptMs, p.LexerMs, p.AstBuildMs);
+        return new TimingSample(elapsed, bytes, p.LexAndAdaptMs, p.LexerMs, p.AstBuildMs, p.PredictionMode);
     }
     try
     {
@@ -130,6 +164,21 @@ FileResult Check(string path, string text)
                 Console.WriteLine($"  {difference.Path}: legacy={difference.Legacy} antlr={difference.Antlr}");
         }
         else result.Passed = false;
+        // Parse the unmodified fixture directly (not via migration) to
+        // prove grouping is required, including a partially grouped WHERE.
+        if (path is "<fixture:query-simple>" or "<fixture:query-call>" or
+            "<fixture:query-compound>" or "<fixture:query-migration-branches-and-raw-text>")
+        {
+            var rejected = AntlrFrontend.Parse(original, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
+                llOnly: true, profile: false, buildAst: false);
+            result.UngroupedRejected = rejected.SyntaxDiagnostics.Count > 0;
+            result.UngroupedDiagnostics = rejected.SyntaxDiagnostics.ToArray();
+            if (result.UngroupedRejected != true)
+            {
+                result.Passed = false;
+                result.Failure = "New grammar unexpectedly accepted ungrouped WHERE.";
+            }
+        }
     }
     catch (Exception ex)
     {
@@ -228,26 +277,6 @@ FileResult Check(string path, string text)
             Console.Error.WriteLine(result.SyntaxProfileFailure);
         }
     }
-    if (result.Passed && groupedWhere)
-    {
-        try
-        {
-            result.GroupedWhere = GroupedWhereExperiment.Run(source, legacy.Document, budgetMs);
-            if (path == "<fixture:query-migration-branches-and-raw-text>" &&
-                (result.GroupedWhere.Queries != 3 || result.GroupedWhere.AlreadyGrouped != 1 ||
-                 result.GroupedWhere.Edits.Length != 2))
-                throw new InvalidOperationException("Expected 3 comprehension queries, 1 already grouped and 2 edits.");
-            Console.WriteLine($"GROUPED WHERE queries={result.GroupedWhere.Queries} edits={result.GroupedWhere.Edits.Length} " +
-                $"original={result.GroupedWhere.Original.MedianMs:0.00}ms grouped={result.GroupedWhere.Grouped.MedianMs:0.00}ms " +
-                $"fallbacks={result.GroupedWhere.Original.FallbackRuns}/{result.GroupedWhere.Grouped.FallbackRuns}");
-        }
-        catch (Exception ex)
-        {
-            result.GroupedWhere = null;
-            result.GroupedWhereFailure = ex.ToString();
-            Console.Error.WriteLine(result.GroupedWhereFailure);
-        }
-    }
     return result;
 }
 
@@ -307,7 +336,6 @@ FileResult CheckIsolated(string path, string content)
             "--warm-runs", warmRuns.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(arg);
         if (syntaxProfile) psi.ArgumentList.Add("--syntax-profile");
-        if (groupedWhere) psi.ArgumentList.Add("--grouped-where");
         using var child = new Process { StartInfo = psi };
         void Log(string? line)
         {
@@ -476,10 +504,9 @@ try
             end
             """
     };
-    if (syntaxProfile || groupedWhere)
     {
-        // Characterize the real query boundary with and without a grouped
-        // condition. These are existing-language fixtures, not a syntax change.
+        // Original fixtures also exercise the migration. Ungrouped cases
+        // must independently be rejected by the new grammar (see Check).
         foreach (var (name, expression) in new[]
         {
             ("query-simple", "[from things x where x.isHere select x]"),
@@ -491,8 +518,7 @@ try
         })
             fixtures[name] = "world game\ndef example things: List<LogicObj>:\n    var result = " + expression + "\nend\n";
     }
-    if (groupedWhere)
-        fixtures["query-migration-branches-and-raw-text"] = """
+    fixtures["query-migration-branches-and-raw-text"] = """
             world game
             def example things: List<LogicObj>:
                 if true:
@@ -505,6 +531,15 @@ try
                 end
             end
             """;
+    fixtures["query-selector-and-exists"] = """
+        world game
+        def example things: List<LogicObj>:
+            var selected = [from things x where (actor.hasObject x) select helper x]
+            var nested = [from things x where (exists [from things y where actor.hasObject y]) select x]
+            var check = exists [from things x where actor.hasObject x]
+            var contextual = helper select
+        end
+        """;
     foreach (var fixture in fixtures)
         files.Add(CheckIsolated("<fixture:" + fixture.Key + ">", fixture.Value));
 
@@ -556,14 +591,11 @@ var rankedDecisions = new[] { "sll-ll", "ll" }.Select(requestedMode => new
             contextSensitivities = g.Sum(x => x.Decision.ContextSensitivities)
         }).OrderByDescending(d => d.totalMs).ToArray()
 }).ToArray();
-var groupedFiles = realFiles.Where(f => f.GroupedWhere != null).ToArray();
-bool groupedComplete = groupedWhere && realFiles.Length > 0 &&
-    files.All(f => f.Passed && f.GroupedWhere != null) && failures.Count == 0;
+var migratedFiles = realFiles.Where(f => f.WhereMigration != null).ToArray();
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = groupedWhere ? "tranche-8d-grouped-where-ab" :
-        syntaxProfile ? "tranche-8c-syntax-profile" : "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
+    phase = "tranche-8e-required-grouped-where", mode, budgetMs, hardLimitMs, warmRuns,
     syntaxProfile = syntaxProfile ? new
     {
         complete = profileComplete, measuredRealFiles = profileFiles.Length,
@@ -571,20 +603,16 @@ var report = new
         note = "Decision timings are instrumented diagnostic samples, not end-to-end benchmark timings. LL full-context events differ from whole-file SLL bail/fallback.",
         rankedDecisions
     } : null,
-    groupedWhereExperiment = groupedWhere ? new
+    groupedWhereMigration = new
     {
-        complete = groupedComplete, measuredRealFiles = groupedFiles.Length,
-        queries = groupedFiles.Sum(f => f.GroupedWhere!.Queries),
-        alreadyGrouped = groupedFiles.Sum(f => f.GroupedWhere!.AlreadyGrouped),
-        edits = groupedFiles.Sum(f => f.GroupedWhere!.Edits.Length),
-        originalSumOfMediansMs = groupedFiles.Sum(f => f.GroupedWhere!.Original.MedianMs),
-        groupedSumOfMediansMs = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.MedianMs),
-        originalFallbackRuns = groupedFiles.Sum(f => f.GroupedWhere!.Original.FallbackRuns),
-        groupedFallbackRuns = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.FallbackRuns),
-        originalAllocatedBytes = groupedFiles.Sum(f => f.GroupedWhere!.Original.MedianAllocatedBytes),
-        groupedAllocatedBytes = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.MedianAllocatedBytes),
-        note = "Existing grammar, insertion-only in memory. Seven interleaved unprofiled AST runs per variant, followed by separate profiles."
-    } : null,
+        complete = migratedFiles.Length == realFiles.Length && realFiles.Length > 0 && passed,
+        measuredRealFiles = migratedFiles.Length,
+        queries = migratedFiles.Sum(f => f.WhereMigration!.Queries),
+        alreadyGrouped = migratedFiles.Sum(f => f.WhereMigration!.AlreadyGrouped),
+        edits = migratedFiles.Sum(f => f.WhereMigration!.Edits.Length),
+        ungroupedRejectionTests = files.Count(f => f.UngroupedRejected == true),
+        note = "Insertion-only migration in memory; both parsers benchmark identical grouped source."
+    },
     isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
     warmupRunsPerParser = 2, antlrBuildsAst = true, legacyBuildsAst = true,
     strictAstComparison = true,
@@ -599,6 +627,7 @@ var report = new
         antlrSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) : null,
         antlrLexAndAdaptSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrLexAndAdaptMedianMs) : null,
         antlrAstBuildSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrAstBuildMedianMs) : null,
+        antlrFallbackRuns = warmRealFiles.Sum(f => f.Warm!.AntlrSamples.Count(s => s.PredictionMode == "LL-fallback")),
         antlrAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianAllocatedBytes) : null,
         legacyAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.LegacyMedianAllocatedBytes) : null,
         ratio = warmComplete ? (double?)(warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) /
@@ -626,7 +655,7 @@ else if (warmRuns > 0)
     Console.WriteLine($"WARM CORPUS incomplete: {warmRealFiles.Length}/{realFiles.Length} valid measured files");
 Console.WriteLine($"ANTLR grammar smoke: {(passed ? "PASS" : "FAIL")} ({files.Count(x => x.Passed)}/{files.Count})");
 Console.WriteLine("ANTLR grammar report: " + reportPath);
-return passed && (!syntaxProfile || profileComplete) && (!groupedWhere || groupedComplete) ? 0 : 1;
+return passed && (!syntaxProfile || profileComplete) ? 0 : 1;
 
 static int CountLegacyStatements(DslDocument doc)
 {
@@ -685,7 +714,7 @@ static string? Git(string cwd)
     catch { return null; }
 }
 
-sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs, double? LexerMs = null, double? AstBuildMs = null);
+sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs, double? LexerMs = null, double? AstBuildMs = null, string? PredictionMode = null);
 sealed record WarmComparison(TimingSample[] LegacySamples, TimingSample[] AntlrSamples,
     double LegacyMedianMs, double AntlrMedianMs, double LegacyMedianAllocatedBytes,
     double AntlrMedianAllocatedBytes, double AntlrLexAndAdaptMedianMs, double AntlrAstBuildMedianMs);
@@ -722,6 +751,7 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public string[] WorkerLog { get; set; } = Array.Empty<string>();
     public ModeProfile[] SyntaxProfiles { get; set; } = Array.Empty<ModeProfile>();
     public string? SyntaxProfileFailure { get; set; }
-    public GroupedWhereExperiment.Result? GroupedWhere { get; set; }
-    public string? GroupedWhereFailure { get; set; }
+    public GroupedWhereExperiment.Verified? WhereMigration { get; set; }
+    public bool? UngroupedRejected { get; set; }
+    public AntlrFrontend.SyntaxIssue[] UngroupedDiagnostics { get; set; } = Array.Empty<AntlrFrontend.SyntaxIssue>();
 }

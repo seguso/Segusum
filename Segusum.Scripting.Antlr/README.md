@@ -223,3 +223,11 @@ dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --co
 ```
 
 This first controlled experiment retains the existing grammar. It identifies list comprehensions from the legacy AST and inserts only missing outer predicate parentheses in memory. It checks migration equivalence (ignoring relocated spans and allowing only the added predicate wrapper), idempotence, and strict legacy/ANTLR AST and spans separately for each variant. Seven interleaved warm full-AST runs per variant, with detailed profiling separately. No changes to author files or exists expressions. The required-parentheses grammar is a separate follow-up after the A/B measurement.
+
+## Tranche 8e: required grouped WHERE
+
+```powershell
+dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore -- --syntax-profile
+```
+
+The experimental grammar now requires `[from items x where (predicate) select expression]`. `exists` and the space-separated call syntax remain unchanged. The `selectBoundary` argument and its predicates have been removed from the grammar. The AST visitor retains the existing ParenthesizedExpression node and opening-token span. The runner migrates the existing files in memory, checks original vs migrated AST (only added WHERE wrappers and relocated spans allowed), checks idempotence, and alternates the legacy and ANTLR parser on identical grouped sources with strict AST/span checks. Negative fixtures are fed directly to ANTLR without migration to verify rejection. No game files or production parser are changed. The 8d original-vs-grouped A/B is available at commit `97e5693c`; the old `--grouped-where` flag is now an alias for the new profiling run.

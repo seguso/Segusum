@@ -11,22 +11,19 @@ grammar SegGrammar;
             && TokenStream.LA(2) == COLON
             && TokenStream.LA(3) != NL && TokenStream.LA(3) != TokenConstants.EOF;
     }
-    private bool NotSelectBoundary(bool selectBoundary) {
-        return !selectBoundary || TokenStream.LA(1) != SELECT;
-    }
 }
 
 // One owner per line boundary. A body's FIRST set cannot include its END,
 // ELIF or ELSE. The grammar contains no competing nullable separator rules.
 document : NL? WORLD word NL declaration* EOF ;
 declaration
-    : STATE word COLON word ASSIGN expression[true, false] NL
+    : STATE word COLON word ASSIGN expression[true] NL
     | functionDeclaration
     | handlerDeclaration
     | eventDeclaration
     | VAR word ASSIGN NEW_CYCLE NL
     | topLevelAdd
-    | NEXT expression[true, false] NL
+    | NEXT expression[true] NL
     ;
 functionDeclaration : DEF word (parameter COMMA?)* (RET typeName)? COLON NL body END NL ;
 parameter : parameterName COLON typeName ;
@@ -38,9 +35,9 @@ handlerHeader
     | (PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED) word
     ;
 handlerItem
-    : PHRASE expression[true, false] NL
-    | EXP expression[true, false] NL
-    | POSSIBLE_WHEN expression[true, false] NL
+    : PHRASE expression[true] NL
+    | EXP expression[true] NL
+    | POSSIBLE_WHEN expression[true] NL
     | WHEN genericTail NL
     | commonStatement
     | nestedAddChain
@@ -49,7 +46,7 @@ eventDeclaration : (BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_E
 cycleHeader : ADD word word IMPORTANT? (ONCE | FOREVER)? NL ;
 topLevelAdd : cycleHeader topLevelCycleItem* END NL ;
 topLevelCycleItem
-    : WHEN expression[true, false] NL
+    : WHEN expression[true] NL
     | clauseGenericStatement
     | commonStatement
     | nestedAddChain
@@ -59,7 +56,7 @@ topLevelCycleItem
 nestedAddChain : nestedAddElement+ END NL ;
 nestedAddElement : cycleHeader nestedCycleItem* ;
 nestedCycleItem
-    : WHEN expression[true, false] NL
+    : WHEN expression[true] NL
     | clauseGenericStatement
     | commonStatement
     ;
@@ -68,74 +65,74 @@ statement : commonStatement | nestedAddChain | clauseGenericStatement | WHEN gen
 clauseGenericStatement : (PHRASE | EXP | POSSIBLE_WHEN) genericTail NL ;
 commonStatement
     : ifStatement
-    | RET expression[true, false]? NL
-    | VAR word (COLON typeName)? ASSIGN expression[true, false] NL
-    | FOR word IN expression[true, false] COLON NL body END NL
-    | NEXT expression[true, false] NL
+    | RET expression[true]? NL
+    | VAR word (COLON typeName)? ASSIGN expression[true] NL
+    | FOR word IN expression[true] COLON NL body END NL
+    | NEXT expression[true] NL
     | (MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | FINISH_GAME | DO_NOT_ADVANCE_TIME) NL
-    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) expression[true, false] NL
+    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) expression[true] NL
     | namedCutscene
     | (NAR | NAR_ROOM) COLON? RAW_TEXT NL
     | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON RAW_TEXT NL
     | statementName genericTail NL
     ;
-ifStatement : IF expression[true, false] COLON NL body (ELIF expression[true, false] COLON NL body)* (ELSE COLON NL body)? END NL ;
-namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue[false] | simpleAtom)* COLON NL body END NL ;
+ifStatement : IF expression[true] COLON NL body (ELIF expression[true] COLON NL body)* (ELSE COLON NL body)? END NL ;
+namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue | simpleAtom)* COLON NL body END NL ;
 genericTail
-    : COLON RAW_TEXT (INSTA COLON expression[true, false])?
+    : COLON RAW_TEXT (INSTA COLON expression[true])?
     | INC
-    | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression[true, false]
-    | DOT word (ASSIGN expression[true, false] | arguments[false])
-    | arguments[false]
+    | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression[true]
+    | DOT word (ASSIGN expression[true] | arguments)
+    | arguments
     ;
 simpleAtom : STRING | NUMBER | word ;
 
 // No optional newlines in expressions: the framing pass resolves line
 // continuations and whitespace inside list/parenthesis delimiters.
-expression[bool calls, bool selectBoundary] : orExpr[$calls, $selectBoundary] ;
-orExpr[bool calls, bool selectBoundary] : andExpr[$calls, $selectBoundary] (OR andExpr[$calls, $selectBoundary])* ;
-andExpr[bool calls, bool selectBoundary] : notExpr[$calls, $selectBoundary] (AND notExpr[$calls, $selectBoundary])* ;
-notExpr[bool calls, bool selectBoundary] : comparison[$calls, $selectBoundary] (NOT comparison[$calls, $selectBoundary])* ;
-comparison[bool calls, bool selectBoundary] : additive[$calls, $selectBoundary] ((EQ | NE | GT | GE | LT | LE) additive[$calls, $selectBoundary])* ;
-additive[bool calls, bool selectBoundary] : multiplicative[$calls, $selectBoundary] ((PLUS | MINUS) multiplicative[$calls, $selectBoundary])* ;
-multiplicative[bool calls, bool selectBoundary] : prefix[$calls, $selectBoundary] ((STAR | SLASH | PERCENT) prefix[$calls, $selectBoundary])* ;
-prefix[bool calls, bool selectBoundary]
-    : NOT comparison[$calls, $selectBoundary]
-    | IF expression[$calls, $selectBoundary] THEN expression[$calls, $selectBoundary] ELSE expression[$calls, $selectBoundary]
-    | EXISTS LBRACKET FROM collection word WHERE expression[$calls, $selectBoundary] RBRACKET
-    | LPAREN expression[true, $selectBoundary] RPAREN memberSuffix[$calls, $selectBoundary]*
-    | listValue[$selectBoundary] memberSuffix[$calls, $selectBoundary]*
+expression[bool calls] : orExpr[$calls] ;
+orExpr[bool calls] : andExpr[$calls] (OR andExpr[$calls])* ;
+andExpr[bool calls] : notExpr[$calls] (AND notExpr[$calls])* ;
+notExpr[bool calls] : comparison[$calls] (NOT comparison[$calls])* ;
+comparison[bool calls] : additive[$calls] ((EQ | NE | GT | GE | LT | LE) additive[$calls])* ;
+additive[bool calls] : multiplicative[$calls] ((PLUS | MINUS) multiplicative[$calls])* ;
+multiplicative[bool calls] : prefix[$calls] ((STAR | SLASH | PERCENT) prefix[$calls])* ;
+prefix[bool calls]
+    : NOT comparison[$calls]
+    | IF expression[$calls] THEN expression[$calls] ELSE expression[$calls]
+    | EXISTS LBRACKET FROM collection word WHERE expression[$calls] RBRACKET
+    | LPAREN expression[true] RPAREN memberSuffix[$calls]*
+    | listValue memberSuffix[$calls]*
     | (STRING | NUMBER | TRUE | FALSE | NULL | NEW_CYCLE)
     | REF word
-    | THIS memberSuffix[$calls, $selectBoundary]*
-    | expressionName (NOT_SEEN_RECENTLY prefix[$calls, $selectBoundary]
+    | THIS memberSuffix[$calls]*
+    | expressionName (NOT_SEEN_RECENTLY prefix[$calls]
                      | WAS_SEEN_AT_LEAST_ONCE
-                     | memberSuffix[$calls, $selectBoundary]+
-                     | {$calls}? nonemptyArguments[$selectBoundary])?
+                     | memberSuffix[$calls]+
+                     | {$calls}? nonemptyArguments)?
     ;
-memberSuffix[bool calls, bool selectBoundary] : DOT word ({$calls}? nonemptyArguments[$selectBoundary])? ;
-arguments[bool selectBoundary] : nonemptyArguments[$selectBoundary]? ;
-nonemptyArguments[bool selectBoundary] : argument[$selectBoundary]+ ;
+memberSuffix[bool calls] : DOT word ({$calls}? nonemptyArguments)? ;
+arguments : nonemptyArguments? ;
+nonemptyArguments : argument+ ;
 // Positional arguments cannot start with a block/boolean separator. NOT
-// remains a valid prefix argument, as in the old parser. SELECT is a
-// boundary only within list comprehensions.
-argument[bool selectBoundary]
-    : {NotSelectBoundary($selectBoundary) && NamedArgumentStart()}? argumentName COLON expression[false, $selectBoundary]
-    | {NotSelectBoundary($selectBoundary) && !NamedArgumentStart()}? argumentAtom[$selectBoundary]
+// remains a valid prefix argument. A list comprehension has an explicit
+// parenthesized WHERE predicate; SELECT no longer needs a propagated flag.
+argument
+    : {NamedArgumentStart()}? argumentName COLON expression[false]
+    | {!NamedArgumentStart()}? argumentAtom
     ;
-argumentAtom[bool selectBoundary]
-    : NOT comparison[false, $selectBoundary]
-    | EXISTS LBRACKET FROM collection word WHERE expression[false, $selectBoundary] RBRACKET
-    | LPAREN expression[true, $selectBoundary] RPAREN memberSuffix[false, $selectBoundary]*
-    | listValue[$selectBoundary] memberSuffix[false, $selectBoundary]*
+argumentAtom
+    : NOT comparison[false]
+    | EXISTS LBRACKET FROM collection word WHERE expression[false] RBRACKET
+    | LPAREN expression[true] RPAREN memberSuffix[false]*
+    | listValue memberSuffix[false]*
     | (STRING | NUMBER | TRUE | FALSE | NULL | NEW_CYCLE)
     | REF word
-    | THIS memberSuffix[false, $selectBoundary]*
-    | expressionName (NOT_SEEN_RECENTLY prefix[false, $selectBoundary] | WAS_SEEN_AT_LEAST_ONCE | memberSuffix[false, $selectBoundary]+)?
+    | THIS memberSuffix[false]*
+    | expressionName (NOT_SEEN_RECENTLY prefix[false] | WAS_SEEN_AT_LEAST_ONCE | memberSuffix[false]+)?
     ;
-listValue[bool selectBoundary]
-    : LBRACKET (FROM collection word WHERE expression[true, true] SELECT expression[true, true]
-               | (expression[true, $selectBoundary] (COMMA expression[true, $selectBoundary])* COMMA?)?) RBRACKET
+listValue
+    : LBRACKET (FROM collection word WHERE LPAREN expression[true] RPAREN SELECT expression[true]
+               | (expression[true] (COMMA expression[true])* COMMA?)?) RBRACKET
     ;
 collection : simpleAtom (DOT word)* ;
 
