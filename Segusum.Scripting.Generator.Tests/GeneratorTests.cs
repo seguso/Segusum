@@ -886,8 +886,26 @@ public sealed class GeneratorTests
         Assert.True(generated.Contains("e.canChangeRoom=false;", StringComparison.Ordinal), generated);
         Assert.Contains("fromToSegment.contains(roomA)", generated);
         Assert.Contains("System.Linq.Enumerable.First(fullPath.locations)", generated);
-        Assert.Contains("!global::Seg.Utils.isEmpty(curCutScene())", generated);
         AssertGeneratedCompilationSucceeds(result);
+        // Assert the bound calls and logical negation, not the emitter's
+        // spelling of extension calls or redundant expression parentheses.
+        var generatedTree = result.Compilation.SyntaxTrees.Single(t =>
+            t.GetText().ToString().Contains(SegusumGeneratedSource.Marker, StringComparison.Ordinal));
+        var semantic = result.Compilation.GetSemanticModel(generatedTree);
+        var negation = Assert.Single(generatedTree.GetRoot().DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.PrefixUnaryExpressionSyntax>()
+            .Where(n => n.IsKind(SyntaxKind.LogicalNotExpression) &&
+                n.Operand.DescendantNodesAndSelf()
+                    .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
+                    .Any(call => semantic.GetSymbolInfo(call).Symbol is IMethodSymbol method && method.Name == "isEmpty")));
+        Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax operand = negation.Operand;
+        while (operand is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax grouped)
+            operand = grouped.Expression;
+        var emptyCall = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>(operand);
+        var emptyMethod = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetSymbolInfo(emptyCall).Symbol);
+        Assert.Equal("isEmpty", emptyMethod.Name);
+        Assert.Contains(emptyCall.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>(),
+            call => semantic.GetSymbolInfo(call).Symbol is IMethodSymbol method && method.Name == "curCutScene");
     }
 
     [Fact]
