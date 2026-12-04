@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Segusum.Scripting.Core;
 using Segusum.Scripting.Semantics;
+using Microsoft.CodeAnalysis;
 
 namespace Segusum.Scripting.Antlr;
 
@@ -19,7 +20,7 @@ internal static class AstComparison
 
     private static readonly Dictionary<Type, PropertyInfo[]> Properties = new();
 
-    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40, bool groupedWhereMigration = false, BoundModel? explicitMigrationBaseline = null)
+    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40, bool groupedWhereMigration = false, BoundModel? explicitMigrationBaseline = null, BoundModel? explicitMigrationCurrent = null)
     {
         int count = 0, spanCount = 0;
         var examples = new List<Difference>();
@@ -30,6 +31,19 @@ internal static class AstComparison
             if (examples.Count < exampleLimit)
                 examples.Add(new Difference(path, Describe(a), Describe(b)));
         }
+        void CheckTarget(string path, IMethodSymbol? oldMethod, string oldName, BoundCall newCall)
+        {
+            // Compare underlying declaration identity, not display spelling
+            // or extension-method reduction. Arguments are checked separately.
+            IMethodSymbol? Definition(IMethodSymbol? m) => (m?.ReducedFrom ?? m)?.OriginalDefinition;
+            if (oldMethod != null || newCall.Method != null)
+            {
+                if (!SymbolEqualityComparer.Default.Equals(Definition(oldMethod), Definition(newCall.Method)))
+                    Mismatch(path + ".BoundTarget", oldMethod?.ToDisplayString(), newCall.Method?.ToDisplayString(), false);
+            }
+            else if (!string.Equals(oldName, newCall.TargetName, StringComparison.Ordinal))
+                Mismatch(path + ".BoundTarget", oldName, newCall.TargetName, false);
+        }
         void Walk(object? a, object? b, string path, bool span = false)
         {
             if (explicitMigrationBaseline != null)
@@ -38,6 +52,37 @@ internal static class AstComparison
                 // are expected; operator/operand tree shape is NOT ignored.
                 while (a is ParenthesizedExpression ap) a = ap.Expression;
                 while (b is ParenthesizedExpression bp) b = bp.Expression;
+                if (explicitMigrationCurrent != null && a is DslExpression oldExpr && b is DslExpression newExpr)
+                {
+                    var before = explicitMigrationBaseline;
+                    var after = explicitMigrationCurrent;
+                    if (before.Calls.TryGetValue(oldExpr, out var oldCall))
+                    {
+                        if (!after.Calls.TryGetValue(newExpr, out var newCall))
+                            Mismatch(path + ".BoundCall", oldCall.TargetName, null, false);
+                        else
+                        {
+                            CheckTarget(path, oldCall.Method, oldCall.TargetName, newCall);
+                            if (!oldCall.Arguments.Select(x => x.ParameterName).SequenceEqual(newCall.Arguments.Select(x => x.ParameterName)))
+                                Mismatch(path + ".BoundParameters",
+                                    string.Join(",", oldCall.Arguments.Select(x => x.ParameterName)),
+                                    string.Join(",", newCall.Arguments.Select(x => x.ParameterName)), false);
+                        }
+                    }
+                    else if (before.DomainOperations.TryGetValue(oldExpr, out var domain))
+                    {
+                        if (!after.DomainOperations.TryGetValue(newExpr, out var newDomain) || domain.Kind != newDomain.Kind)
+                            Mismatch(path + ".DomainOperation", domain.Kind, newDomain?.Kind, false);
+                    }
+                    else if ((oldExpr is IdentifierExpression or MemberAccessExpression) &&
+                        before.Values.TryGetValue(oldExpr, out var implicitValue) &&
+                        implicitValue.Kind is BoundSymbolKind.Function or BoundSymbolKind.CSharpMethod)
+                    {
+                        if (!after.Calls.TryGetValue(newExpr, out var newCall))
+                            Mismatch(path + ".ImplicitCall", implicitValue.CSharpName, null, false);
+                        else CheckTarget(path, implicitValue.Symbol as IMethodSymbol, implicitValue.CSharpName, newCall);
+                    }
+                }
                 if (a is DslExpression expr && explicitMigrationBaseline.Values.TryGetValue(expr, out var value) &&
                     value.Kind is BoundSymbolKind.Function or BoundSymbolKind.CSharpMethod)
                 {

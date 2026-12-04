@@ -53,10 +53,15 @@ internal static class ExplicitAstFrontend
     private sealed class CheckedStream(ITokenSource source, CancellationToken ct) : CommonTokenStream(source)
     {
         private int checks;
-        public override IToken Lt(int k)
+        public override IToken LT(int k)
         {
-            if ((++checks & 1023) == 0) ct.ThrowIfCancellationRequested();
-            return base.Lt(k);
+            if ((++checks & 255) == 0) ct.ThrowIfCancellationRequested();
+            return base.LT(k);
+        }
+        public override void Consume()
+        {
+            if ((++checks & 255) == 0) ct.ThrowIfCancellationRequested();
+            base.Consume();
         }
     }
 }
