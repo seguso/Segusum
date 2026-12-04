@@ -9,13 +9,13 @@ grammar ExplicitCalls;
 // ELIF or ELSE. The grammar contains no competing nullable separator rules.
 document : NL? WORLD word NL declaration* EOF ;
 declaration
-    : STATE word COLON word ASSIGN expression NL
+    : STATE word COLON word ASSIGN rootExpression NL
     | functionDeclaration
     | handlerDeclaration
     | eventDeclaration
     | VAR word ASSIGN NEW_CYCLE NL
     | topLevelAdd
-    | NEXT expression NL
+    | NEXT argumentValue NL
     ;
 functionDeclaration : DEF word (parameter COMMA?)* (RET typeName)? COLON NL body END NL ;
 parameter : parameterName COLON typeName ;
@@ -27,10 +27,10 @@ handlerHeader
     | (PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED) word
     ;
 handlerItem
-    : PHRASE expression NL
-    | EXP expression NL
-    | POSSIBLE_WHEN expression NL
-    | WHEN genericTail NL
+    : PHRASE argumentValue NL
+    | EXP argumentValue NL
+    | POSSIBLE_WHEN argumentValue NL
+    | WHEN argumentValue NL
     | commonStatement
     | nestedAddChain
     ;
@@ -38,7 +38,7 @@ eventDeclaration : (BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_E
 cycleHeader : ADD word word IMPORTANT? (ONCE | FOREVER)? NL ;
 topLevelAdd : cycleHeader topLevelCycleItem* END NL ;
 topLevelCycleItem
-    : WHEN expression NL
+    : WHEN argumentValue NL
     | clauseGenericStatement
     | commonStatement
     | nestedAddChain
@@ -48,21 +48,21 @@ topLevelCycleItem
 nestedAddChain : nestedAddElement+ END NL ;
 nestedAddElement : cycleHeader nestedCycleItem* ;
 nestedCycleItem
-    : WHEN expression NL
+    : WHEN argumentValue NL
     | clauseGenericStatement
     | commonStatement
     ;
 body : statement* ;
-statement : commonStatement | nestedAddChain | clauseGenericStatement | WHEN genericTail NL ;
-clauseGenericStatement : (PHRASE | EXP | POSSIBLE_WHEN) genericTail NL ;
+statement : commonStatement | nestedAddChain | clauseGenericStatement | WHEN argumentValue NL ;
+clauseGenericStatement : (PHRASE | EXP | POSSIBLE_WHEN) argumentValue NL ;
 commonStatement
     : ifStatement
-    | RET expression? NL
-    | VAR word (COLON typeName)? ASSIGN expression NL
-    | FOR word IN expression COLON NL body END NL
-    | NEXT expression NL
+    | RET argumentValue? NL
+    | VAR word (COLON typeName)? ASSIGN rootExpression NL
+    | FOR word IN argumentValue COLON NL body END NL
+    | NEXT argumentValue NL
     | (MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | FINISH_GAME | DO_NOT_ADVANCE_TIME) NL
-    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) expression NL
+    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) argumentValue NL
     | namedCutscene
     | (NAR | NAR_ROOM) COLON? RAW_TEXT NL
     | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON RAW_TEXT NL
@@ -70,20 +70,25 @@ commonStatement
     | rootInvocation NL
     | statementName genericTail NL
     ;
-ifStatement : IF expression COLON NL body (ELIF expression COLON NL body)* (ELSE COLON NL body)? END NL ;
+ifStatement : IF argumentValue COLON NL body (ELIF argumentValue COLON NL body)* (ELSE COLON NL body)? END NL ;
 namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue | simpleAtom)* COLON NL body END NL ;
 genericTail
-    : COLON RAW_TEXT (INSTA COLON expression)?
+    : COLON RAW_TEXT (INSTA COLON argumentValue)?
     | INC
-    | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression
-    | DOT word ASSIGN expression
+    | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) rootExpression
+    | DOT word ASSIGN rootExpression
     ;
 simpleAtom : STRING | NUMBER | word ;
 
 // No optional newlines in expressions: the framing pass resolves line
 // continuations and whitespace inside list/parenthesis delimiters.
-// Calls inside expressions are delimited. Bare names/members are values.
-// A parenthesized lone name/member is a zero-argument invocation.
+// Only an assignment RHS (or the explicit WHERE delimiter) opens a
+// root expression context. Keywords and calls consume arguments instead.
+// Ordinary arithmetic/logical precedence is retained within an expression.
+rootExpression : valueInvocation | expression ;
+valueInvocation : callTarget bareArguments ;
+// Bare names/members are values; a parenthesized lone name/member is a
+// zero-argument invocation.
 expression : orExpr ;
 orExpr : andExpr (OR andExpr)* ;
 andExpr : notExpr (AND notExpr)* ;
@@ -93,8 +98,8 @@ additive : multiplicative ((PLUS | MINUS) multiplicative)* ;
 multiplicative : prefix ((STAR | SLASH | PERCENT) prefix)* ;
 prefix
     : NOT comparison
-    | IF expression THEN expression ELSE expression
-    | EXISTS LBRACKET FROM collection word WHERE expression RBRACKET
+    | IF argumentValue THEN argumentValue ELSE argumentValue
+    | EXISTS LBRACKET FROM collection word WHERE argumentValue RBRACKET
     | expressionName NOT_SEEN_RECENTLY prefix
     | expressionName WAS_SEEN_AT_LEAST_ONCE
     | atom
@@ -108,7 +113,8 @@ groupedExpression : LPAREN expression RPAREN ;
 invocation : LPAREN callTarget callArgument* RPAREN ;
 // A standalone statement has a known end (NL). No surrounding parentheses
 // are necessary. Empty () denotes zero arguments, never a positional value.
-rootInvocation : rootCallTarget (LPAREN RPAREN | callArgument+) ;
+rootInvocation : rootCallTarget bareArguments ;
+bareArguments : LPAREN RPAREN | callArgument+ ;
 rootCallTarget : statementName memberSuffix* ;
 callTarget
     : expressionName memberSuffix*
@@ -118,16 +124,16 @@ callTarget
 memberSuffix : DOT word ;
 // Named arguments take an atom or an explicitly grouped expression.
 callArgument : argumentName ASSIGN argumentValue | argumentValue ;
-argumentValue : NOT atom | atom ;
+argumentValue : atom ;
 listValue
-    : LBRACKET (FROM collection word WHERE LPAREN expression RPAREN SELECT expression
+    : LBRACKET (FROM collection word WHERE LPAREN rootExpression RPAREN SELECT argumentValue
                | {TokenStream.LA(1) != FROM}? (expression (COMMA expression)* COMMA?)?) RBRACKET
     ;
 collection : simpleAtom (DOT word)* ;
 
 word : ID | WORLD | STATE | DEF | RET | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
 parameterName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
-statementName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | NEW_CYCLE | IMPORTANT | ONCE | FOREVER | THEN | IN | SIZE | SHOW_IN_TEXT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
+statementName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | NEW_CYCLE | IMPORTANT | ONCE | FOREVER | IN | SIZE | SHOW_IN_TEXT | FROM | WHERE | SELECT ;
 expressionName : ID | WORLD | STATE | DEF | RET | COMBINE | USE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | FROM | WHERE | SELECT ;
 argumentName : ID | WORLD | STATE | DEF | RET | COMBINE | USE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
 

@@ -45,7 +45,7 @@ internal static class ExplicitCallProbe
             Example("root-named-and-nested", "f flag=true value=(g z)", true, "f", "g"),
             Example("assignment", "x = (f flag=true)\nactor.flag = false\nx += 1", true, "f"),
             Example("arithmetic-grouping", "var a = (x + y) * 2\nvar b = (f (x + y))", true, "f"),
-            Example("boolean", "if (f x) and not (actor.hasObject y):\n    changeRoom nextRoom\nend", true,
+            Example("boolean", "if ((f x) and not (actor.hasObject y)):\n    changeRoom nextRoom\nend", true,
                 "f", "actor.hasObject", "changeRoom"),
             Example("query-property", "var a = [from things x where (x.isHere) select x]", true),
             Example("query-call", "var a = [from things x where ((actor.hasObject x)) select (f x)]", true,
@@ -54,8 +54,38 @@ internal static class ExplicitCallProbe
             Example("exists", "var a = exists [from things x where (actor.hasObject x)]", true, "actor.hasObject"),
             Example("raw-dialogue", "olivia: (foo x) named=value [from things x where a select b]", true),
             Example("domain-operator", "var a = eventId was-seen-at-least-once", true),
-            Example("old-bare-call", "var a = f x", false),
-            Example("old-bare-member-call", "var a = actor.hasObject x", false),
+            Example("assignment-root-call", "var a = f x", true, "f"),
+            Example("assignment-root-member-call", "var a = actor.hasObject x", true, "actor.hasObject"),
+            Example("assignment-root-nested", "var a = f (g x) y", true, "f", "g"),
+            Example("assignment-root-zero", "var a = getRoom ()", true, "getRoom"),
+            Example("assignment-root-property", "var a = actor.name\nvar b = getRoom", true),
+            Example("assignment-existing", "r = getRoom x\nactor.room = getRoom ()", true, "getRoom", "getRoom"),
+            Example("assignment-named", "var a = f flag=true value=(g x)", true, "f", "g"),
+            Example("assignment-arithmetic", "var a = x + y\nvar b = (f y) + 10", true, "f"),
+            Example("assignment-not", "var a = not (f x)", true, "f"),
+            Example("assignment-bare-call-in-arithmetic", "var a = f y + 10", false),
+            Example("assignment-bare-call-in-not", "var a = not f x", false),
+            Example("return-call", "ret (getRoom x)", true, "getRoom"),
+            Example("return-simple", "ret true\nret x\nret", true),
+            Example("return-grouped-arithmetic", "ret (a + b)", true),
+            Example("return-bare-call", "ret getRoom x", false),
+            Example("return-bare-arithmetic", "ret a + b", false),
+            Example("if-simple", "if actor.isVisible:\n    ret true\nend", true),
+            Example("if-call", "if (objectiveIsCurrent obj):\n    ret true\nend", true, "objectiveIsCurrent"),
+            Example("if-bare-call", "if objectiveIsCurrent obj:\n    ret true\nend", false),
+            Example("if-grouped-not", "if (not (f x)):\n    ret true\nend", true, "f"),
+            Example("if-bare-not", "if not (f x):\n    ret true\nend", false),
+            Example("if-bare-compound", "if (f x) and (g y):\n    ret true\nend", false),
+            Example("when-simple", "when ready", true),
+            Example("when-call", "when (it.notSeenRecently 15)", true, "it.notSeenRecently"),
+            Example("when-bare-call", "when it.notSeenRecently 15", false),
+            Example("when-compound", "when ((f x) and (g y))", true, "f", "g"),
+            Example("when-bare-compound", "when (f x) and (g y)", false),
+            Example("call-grouped-not-argument", "f (not (g x))", true, "f", "g"),
+            Example("call-bare-not-argument", "f not (g x)", false),
+            Example("named-compound-argument", "f flag=(x and y)", true, "f"),
+            Example("named-bare-compound-argument", "f flag=x and y", false),
+            Example("query-single-grouped-call", "var a = [from things x where (actor.hasObject x) select x]", true, "actor.hasObject"),
             Example("root-statement-call", "f x", true, "f"),
             Example("root-zero-with-extra-argument", "f () x", false),
             Example("nested-empty-argument-list", "var a = (f ())", false),
@@ -98,6 +128,8 @@ internal static class ExplicitCallProbe
                         calls.Add(invocation.callTarget()?.GetText() ?? "");
                     else if (node is ExplicitCallsParser.RootInvocationContext root)
                         calls.Add(root.rootCallTarget()?.GetText() ?? "");
+                    else if (node is ExplicitCallsParser.ValueInvocationContext value)
+                        calls.Add(value.callTarget()?.GetText() ?? "");
                     for (int i = 0; i < node.ChildCount; i++) Walk(node.GetChild(i));
                 }
                 Walk(tree);
@@ -121,7 +153,7 @@ internal static class ExplicitCallProbe
         bool success = results.All(r => r.Passed);
         File.WriteAllText(reportPath, JsonSerializer.Serialize(new
         {
-            phase = "tranche-8f2-root-call-syntax-probe",
+            phase = "tranche-8f3-root-expression-and-arguments",
             syntaxOnly = true, passed = success, total = results.Count, failures = results.Count(r => !r.Passed),
             files = results
         }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
