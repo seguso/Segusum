@@ -17,6 +17,15 @@ namespace Segusum.Scripting.Generator.Tests;
 public sealed class GeneratorTests
 {
     [Fact]
+    public void NormalOverloadWinsTieWithExpandedParamsOverload()
+    {
+        var result = Run("def main ret int:\n    ret choose 1\nend",
+            "public int choose(int x) => x; public int choose(int x, params int[] rest) => x;");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
+        AssertGeneratedCompilationSucceeds(result);
+    }
+
+    [Fact]
     public void CyclePredicateCanReferenceLaterSiblingId()
     {
         var result = Run("var cyc = new-cycle\nadd cyc first when noneOfThemWasSeenRecently 5 first second\nend\nadd cyc second\nend", "public CycleElemId first = new(); public CycleElemId second = new(); public bool noneOfThemWasSeenRecently(double n, params object[] x) => true;");

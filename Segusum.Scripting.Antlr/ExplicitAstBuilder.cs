@@ -181,6 +181,13 @@ internal sealed class ExplicitAstBuilder(DslSource source, IReadOnlyList<DslToke
             return new NamedCutsceneStatement(id.Start.Text, args[0], args.Skip(1).ToArray(), Body(Required<BodyContext>(cut)), span)
             { IdSpan = Span(id) };
         }
+        if (Child<MemberAssignmentContext>(c) is { } assignment)
+        {
+            var target = Required<MemberAssignmentTargetContext>(assignment);
+            var (receiver, member) = MemberTarget(target);
+            return new AssignmentStatement(member.Text, "=", Expr(assignment), span)
+            { Receiver = receiver, MemberName = member.Text, MemberSpan = Span(member) };
+        }
         if (Child<InvocationContext>(c) is { } invocation) return new CallStatement(Invocation(invocation), span);
         if (Child<RootInvocationContext>(c) is { } root) return new CallStatement(
             Call(Required<RootCallTargetContext>(root), Required<BareArgumentsContext>(root)), span);
@@ -224,14 +231,6 @@ internal sealed class ExplicitAstBuilder(DslSource source, IReadOnlyList<DslToke
             { CharacterSpan = span, Insta = Child<ArgumentValueContext>(c) is { } e ? ArgumentValue(e) : null };
         }
         if (Has(c, INC)) return new IncrementStatement(head.Text, span) { NameSpan = span };
-        if (Has(c, DOT))
-        {
-            var member = Required<WordContext>(c).Start;
-            var receiver = new IdentifierExpression(head.Text, span);
-            if (Has(c, ASSIGN)) return new AssignmentStatement(member.Text, "=", Expr(c), span)
-            { Receiver = receiver, MemberName = member.Text, MemberSpan = Span(member) };
-            throw Unsupported(c);
-        }
         if (c.Start.Type is ASSIGN or PLUS_ASSIGN or MINUS_ASSIGN)
             return new AssignmentStatement(head.Text, c.Start.Text, Expr(c), span) { NameSpan = span };
         throw Unsupported(c);
@@ -366,6 +365,16 @@ internal sealed class ExplicitAstBuilder(DslSource source, IReadOnlyList<DslToke
             if (name == null) throw Unsupported(target);
             return new CallExpression(name.Text, args, span) { NameSpan = Span(name) };
         }
+        var (receiver, method) = MemberTarget(target);
+        return new CallExpression(method.Text, args, span) { Receiver = receiver, NameSpan = Span(method) };
+    }
+
+    private (DslExpression Receiver, IToken Member) MemberTarget(ParserRuleContext target)
+    {
+        var members = Children<MemberSuffixContext>(target);
+        if (members.Length == 0) throw Unsupported(target);
+        var span = Span(target);
+        var name = Child<ExpressionNameContext>(target)?.Start ?? Child<StatementNameContext>(target)?.Start;
         DslExpression receiver;
         if (name != null) receiver = new IdentifierExpression(name.Text, Span(name));
         else if (target.Start.Type == THIS) receiver = new ThisExpression(span);
@@ -378,8 +387,7 @@ internal sealed class ExplicitAstBuilder(DslSource source, IReadOnlyList<DslToke
             var part = Required<WordContext>(members[i]).Start;
             receiver = new MemberAccessExpression(receiver, part.Text, receiver.Span) { MemberSpan = Span(part) };
         }
-        var method = Required<WordContext>(members[^1]).Start;
-        return new CallExpression(method.Text, args, span) { Receiver = receiver, NameSpan = Span(method) };
+        return (receiver, Required<WordContext>(members[^1]).Start);
     }
 
     private DslExpression Simple(SimpleAtomContext c) => c.Start.Type switch

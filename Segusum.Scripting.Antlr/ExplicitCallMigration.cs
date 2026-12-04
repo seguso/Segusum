@@ -436,7 +436,10 @@ internal static class ExplicitCallMigration
                     EditExpression(expression, Context.Argument); return;
                 case StateDeclaration s: EditExpression(s.Initializer, Context.Root); return;
                 case VariableDeclaration v: EditExpression(v.Initializer, Context.Root); return;
-                case AssignmentStatement a: EditExpression(a.Value, Context.Root); return;
+                case AssignmentStatement a:
+                    if (a.Receiver != null) EditExpression(a.Receiver, Context.Receiver);
+                    EditExpression(a.Value, Context.Root);
+                    return;
                 case CallStatement c:
                     if (c.Expression is not CallExpression && !Implicit(c.Expression))
                         throw new InvalidOperationException("Standalone expression is not a bound call: " + c.Span);

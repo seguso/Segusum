@@ -822,6 +822,15 @@ public sealed class DslBinder
         var applicable = results.Where(x => x.Call != null).OrderBy(x => x.Score).ToArray();
         if (applicable.Length == 0) { ReportFailure(call, results); return null; }
         var bestScore = applicable[0].Score; var best = applicable.Where(x => x.Score == bestScore).ToArray();
+        // A normal-form call wins over an expanded params overload when
+        // their conversion/default scores tie. In particular Trim() must
+        // not tie with Trim(params char[]) (or newer params collections).
+        // Keep real ambiguities between equally good normal overloads.
+        if (best.Length > 1)
+        {
+            var normal = best.Where(x => x.Call!.Method is { } method && !method.Parameters.Any(p => p.IsParams)).ToArray();
+            if (normal.Length > 0) best = normal;
+        }
         if (best.Length != 1) { Report("SEGDSL306", $"Call to '{call.Name}' is ambiguous.", call.Span); return null; }
         // Preserve a static type receiver (Debug.Assert, CycleMemory.foo, ...)
         // so the C# generator cannot accidentally emit only the member name.

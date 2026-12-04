@@ -66,6 +66,7 @@ commonStatement
     | namedCutscene
     | (NAR | NAR_ROOM) COLON? RAW_TEXT NL
     | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON RAW_TEXT NL
+    | memberAssignment NL
     | invocation NL
     | rootInvocation NL
     | statementName genericTail NL
@@ -76,8 +77,10 @@ genericTail
     : COLON RAW_TEXT (INSTA COLON argumentValue)?
     | INC
     | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) rootExpression
-    | DOT word ASSIGN rootExpression
     ;
+// A member assignment has an explicit receiver, including a call result.
+memberAssignment : memberAssignmentTarget ASSIGN rootExpression ;
+memberAssignmentTarget : (statementName | THIS | invocation | groupedExpression | listValue) memberSuffix+ ;
 simpleAtom : STRING | NUMBER | word ;
 
 // No optional newlines in expressions: the framing pass resolves line

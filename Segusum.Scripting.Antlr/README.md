@@ -261,3 +261,7 @@ The report also gives a temporary preview directory containing proposed texts, i
 ## Tranche 8g: AST equivalence of the approved syntax
 
 Run `--explicit-ast` on the migrated Litgir checkout. It loads the original .seg files from Git commit `1092d818d7dbaa82dd0ae6e4c54fcdbaf6a07976` (override `--baseline-ref` or `--baseline-root`), creates the original AST with the existing parser, and independently builds the new AST from `ExplicitCalls.g4`. This command is read-only. Comparison ignores relocated source spans and grouping wrappers, but not operator tree shape, declaration/statement ordering, receiver or argument order, named labels or literals. The original binder identifies implicit zero-argument calls. Separate binding diagnostics and alternating warm full-AST timings are reported. This is not a same-input timing comparison: the baseline uses the old syntax and the new parser uses the approved migrated files. Production integration is a separate step.
+
+## Tranche 8g.1: equivalence repairs
+
+The new grammar accepts explicit invocation receivers in member assignments, e.g. `(curCutScene).canBeSkipped = true`. The one-time migrator now visits the assignment receiver as well as the value. In the binder, a non-params overload wins a tie with an expanded params overload, preserving genuine ambiguities between normal overloads. Re-run `--explicit-ast` on the corrected Litgir checkout. No production parser cutover yet.
