@@ -220,7 +220,7 @@ public sealed class GeneratorTests
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
-        Assert.Contains("global::System.Diagnostics.Debug.Assert((ready))", generated, StringComparison.Ordinal);
+        Assert.Contains("global::System.Diagnostics.Debug.Assert(ready)", generated, StringComparison.Ordinal);
         Assert.Contains("global::Seg.CycleMemory.wouldSaySomethingNewAndImportant(cyc, this, cid)", generated, StringComparison.Ordinal);
         AssertGeneratedCompilationSucceeds(result);
     }
@@ -658,7 +658,7 @@ public sealed class GeneratorTests
 
         var renamed = ApplyEdits(dslText, rename.Edits);
         Assert.Contains("add cyc newId", renamed, StringComparison.Ordinal);
-        Assert.Contains("ret newId was-seen-at-least-once", renamed, StringComparison.Ordinal);
+        Assert.Contains("ret (newId was-seen-at-least-once)", renamed, StringComparison.Ordinal);
         Assert.Contains("nar: \"oldId\"", renamed, StringComparison.Ordinal);
         Assert.Contains("add cyc otherId", renamed, StringComparison.Ordinal);
         Assert.Contains("// oldId", renamed, StringComparison.Ordinal);
@@ -1419,9 +1419,9 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var result = Run("var cyc = new-cycle\nadd cyc xww7\n when (not it not-seen-recently 5)\nend\ndef compare ret bool:\n ret (not a == b)\nend\ndef compare2 ret bool:\n ret (not a != b)\nend\ndef compare3 ret bool:\n ret (not n < m)\nend\ndef seen ret bool:\n ret (not xww7 was-seen-at-least-once)\nend", "public bool a; public bool b; public int n; public int m;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
-        Assert.Contains("return !(a == b);", generated);
-        Assert.Contains("return !(a != b);", generated);
-        Assert.Contains("return !(n < m);", generated);
+        Assert.Contains("return (!(a == b));", generated);
+        Assert.Contains("return (!(a != b));", generated);
+        Assert.Contains("return (!(n < m));", generated);
         Assert.Contains("!wasSeenAtLeastOnce(xww7)", generated);
         Assert.Contains("!x.notSeenRecently(5)", generated);
         AssertGeneratedCompilationSucceeds(result);
@@ -1569,7 +1569,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void SubmitTextInputWordsLowerAndExistsAreEmittedAsDomainOperations()
     {
-        var result = Run("submit-text-input tiTest:\n    var spl = input.wordsLower\n    if exists [\n        from spl w\n        where w.startsWith \"bird\"\n    ]:\n        solve\n    else:\n        makes-no-sense\n    end\nend", "public TextInput tiTest = null!; public void solve() { } private static System.Collections.Generic.List<string> splittaInputEFaiLower(TextHandlerInput e) => new();");
+        var result = Run("submit-text-input tiTest:\n    var spl = input.wordsLower\n    if (exists [\n        from spl w\n        where (w.startsWith \"bird\")\n    ]):\n        solve ()\n    else:\n        makes-no-sense\n    end\nend", "public TextInput tiTest = null!; public void solve() { } private static System.Collections.Generic.List<string> splittaInputEFaiLower(TextHandlerInput e) => new();");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
         Assert.Contains("addHandlerSubmitTextInput(tiTest", generated, StringComparison.Ordinal);
@@ -1636,7 +1636,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void SubmitTextInputBindsEAsTextHandlerInputAndPreservesLocalScope()
     {
-        var result = Run("submit-text-input tiTest:\n    var x = e.chosenText\n    var spl = splitAndTrim x\n    if exists [from spl word where word.Contains \"x\"]:\n        solve\n    end\nend", "public TextInput tiTest = null!; public void solve() { } private static System.Collections.Generic.List<string> splitAndTrim(string value) => new();");
+        var result = Run("submit-text-input tiTest:\n    var x = e.chosenText\n    var spl = splitAndTrim x\n    if (exists [from spl word where (word.Contains \"x\")]):\n        solve ()\n    end\nend", "public TextInput tiTest = null!; public void solve() { } private static System.Collections.Generic.List<string> splitAndTrim(string value) => new();");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
@@ -1673,13 +1673,13 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     {
         const string dsl = """
             def arrayResult ret Room[]:
-                ret rooms.Distinct
+                ret (rooms.Distinct)
             end
             def listResult ret List<Room>:
                 ret roomList
             end
             def enumerableResult ret IEnumerable<Room>:
-                ret rooms.Distinct
+                ret (rooms.Distinct)
             end
             def literalResult ret Room[]:
                 ret [roomA, roomB]
@@ -1690,9 +1690,9 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var result = Run(dsl, members);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
-        Assert.Contains("return rooms.Distinct().ToArray();", generated, StringComparison.Ordinal);
+        Assert.Contains("return System.Linq.Enumerable.Distinct(rooms).ToArray();", generated, StringComparison.Ordinal);
         Assert.Contains("return roomList;", generated, StringComparison.Ordinal);
-        Assert.Contains("return rooms.Distinct();", generated, StringComparison.Ordinal);
+        Assert.Contains("return System.Linq.Enumerable.Distinct(rooms);", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("return roomList.ToArray();", generated, StringComparison.Ordinal);
         Assert.Equal(1, generated.Split(".ToArray()", StringSplitOptions.None).Length - 1);
         AssertGeneratedCompilationSucceeds(result);

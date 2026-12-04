@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: Consolidation generator tests",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --configuration Release",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: Consolidation LSP smoke test",
             "type": "node-terminal",
             "request": "launch",
