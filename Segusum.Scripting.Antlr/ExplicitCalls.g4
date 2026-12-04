@@ -115,11 +115,11 @@ invocation : LPAREN callTarget callArgument* RPAREN ;
 // are necessary. Empty () denotes zero arguments, never a positional value.
 rootInvocation : rootCallTarget bareArguments ;
 bareArguments : LPAREN RPAREN | callArgument+ ;
-rootCallTarget : statementName memberSuffix* ;
+rootCallTarget : statementName memberSuffix* | THIS memberSuffix+ | (invocation | groupedExpression | listValue) memberSuffix+ ;
 callTarget
     : expressionName memberSuffix*
     | THIS memberSuffix+
-    | (invocation | groupedExpression) memberSuffix+
+    | (invocation | groupedExpression | listValue) memberSuffix+
     ;
 memberSuffix : DOT word ;
 // Named arguments take an atom or an explicitly grouped expression.
@@ -129,7 +129,7 @@ listValue
     : LBRACKET (FROM collection word WHERE LPAREN rootExpression RPAREN SELECT argumentValue
                | {TokenStream.LA(1) != FROM}? (expression (COMMA expression)* COMMA?)?) RBRACKET
     ;
-collection : simpleAtom (DOT word)* ;
+collection : argumentValue ;
 
 word : ID | WORLD | STATE | DEF | RET | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
 parameterName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;

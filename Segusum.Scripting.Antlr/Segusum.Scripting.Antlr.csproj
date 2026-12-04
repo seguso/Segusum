@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Segusum.Scripting.Core/Segusum.Scripting.Core.csproj" />
+    <ProjectReference Include="../Segusum.Scripting.Tooling/Segusum.Scripting.Tooling.csproj" />
     <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
     <PackageReference Include="Antlr4BuildTasks" Version="12.8.0" PrivateAssets="all" IncludeAssets="build" />
     <Antlr4 Include="SegGrammar.g4">

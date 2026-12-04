@@ -247,3 +247,11 @@ Standalone calls can omit the outer parentheses: `changeRoom r`, `changeRoom (f 
 ## Tranche 8f.3: root expressions versus operation arguments
 
 The assignment RHS is a root expression: `var r = getRoom x`, `r = getRoom ()`, `var r = getRoom (f x)`, `var n = (f x) + 10`. Standalone calls remain root statements. Keywords consume one atom or a parenthesized expression: `ret (getRoom x)`, `if (not (f x)):` and `when ((f x) and (g y))`; their ungrouped compound counterparts are rejected. The same argument rule applies to normal and named call arguments. Conventional arithmetic/logical precedence remains inside an explicit expression context. WHERE retains mandatory delimiters, and the delimiters themselves can enclose a root call, so `where (actor.hasObject x)` needs no redundant parentheses. The parser probe verifies the exact call tree, including RHS calls, and leaves the existing production parser and Litgir files unchanged. Run `--explicit-calls`.
+
+## Tranche 8f.4: one-time on-disk syntax migration
+
+```powershell
+dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark -- --migrate-explicit-calls
+```
+
+This explicit command binds the original legacy ASTs against the Litgir project (override with `--root` / `--project`). It changes only AST expression ranges, preserves comments and raw narrative, and disambiguates implicit zero-argument calls using the existing binder. The entire corpus must pass the new grammar and invocation signature check before any `.seg` is replaced. A byte-for-byte backup is created outside the repo and its path is recorded in the JSON report; files retain UTF-8 BOM and original line endings. This is a one-time migration, not part of any normal benchmark. Do not run twice. The production compiler has NOT been switched to the new syntax yet, so the migrated sources are for visual review and may not build in the existing game. Full semantic equivalence is a later gate. The Tooling project reference requires a restore on first run.

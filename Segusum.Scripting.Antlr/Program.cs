@@ -24,6 +24,8 @@ if (args.Contains("--explicit-calls", StringComparer.Ordinal))
 var root = Path.GetFullPath(Option("--root") ??
     new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
+if (args.Contains("--migrate-explicit-calls", StringComparer.Ordinal))
+    return await ExplicitCallMigration.RunAsync(root, reportPath, Option("--project"));
 // SLL with LL fallback is the best aggregate result so far.
 var mode = Option("--mode") ?? "sll-ll";
 var syntaxProfile = args.Contains("--syntax-profile", StringComparer.Ordinal);
