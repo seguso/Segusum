@@ -32,15 +32,21 @@ if (!project || !sourcePath || !fs.existsSync(project) || !fs.existsSync(sourceP
   child.stdout.on('data', chunk => {
     stdout += chunk;
     for (const line of stdout.split('\n').slice(0, -1)) {
-      try { const response = JSON.parse(line); responses.set(response.id, response); } catch { /* diagnostics stay on stderr */ }
+      try {
+        const response = JSON.parse(line);
+        // The host sends a started acknowledgement before the final result.
+        if (!response.started) responses.set(response.id, response);
+      } catch { /* diagnostics stay on stderr */ }
     }
     stdout = stdout.slice(stdout.lastIndexOf('\n') + 1);
   });
   child.stderr.on('data', chunk => { stderr += chunk; });
   const request = (id, method, params) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}\nstderr=${stderr}`)), 120000);
+    let expired = false;
+    const timer = setTimeout(() => { expired = true; reject(new Error(`timeout waiting for ${method}\nstderr=${stderr}`)); }, 120000);
     const poll = () => {
-      if (responses.has(id)) { clearTimeout(timer); resolve(responses.get(id)); return; }
+      if (expired) return;
+      if (responses.has(id)) { clearTimeout(timer); const response = responses.get(id); responses.delete(id); resolve(response); return; }
       setTimeout(poll, 20);
     };
     child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);

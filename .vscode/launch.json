@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: baseline Litgir (tranche 1)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "node Segusum.VSCode/test/semanticBaseline.mjs --build",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "Generate Litgir OnRoomChanged SEG",
             "type": "node-terminal",
             "request": "launch",

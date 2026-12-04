@@ -380,6 +380,31 @@ public sealed class GeneratorTests
         Assert.Contains("Cannot rename 'first' to 'second'", parameterRename.Diagnostics.Single().Message, StringComparison.Ordinal);
     }
 
+    // Tranche 1: characterize the current navigation defect, not the desired
+    // behavior. Tranche 2 must change the invalid-call assertion to a definition
+    // at the same declaration as the valid call, retaining the diagnostic.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Baseline_DefinitionWithMissingRequiredArgument(bool csharpTarget)
+    {
+        const string callerPath = "Gameplay/Caller.seg";
+        const string callerText = "world game\ndef caller:\n    target 1\n    target\nend\n";
+        var workspace = csharpTarget
+            ? CreateSemanticWorkspace("public void target(int value) { }", (callerPath, callerText))
+            : CreateSemanticWorkspace("", ("Gameplay/Definitions.seg", "world game\ndef target value: int:\nend\n"), (callerPath, callerText));
+        var validSpan = SourceSpan.From(callerPath, callerText, callerText.IndexOf("target", StringComparison.Ordinal), 6);
+        var invalidSpan = SourceSpan.From(callerPath, callerText, callerText.LastIndexOf("target", StringComparison.Ordinal), 6);
+        var valid = workspace.GetDefinition(callerPath, validSpan.Line, validSpan.Column);
+        Assert.NotNull(valid);
+        Assert.Equal("target", valid!.DisplayName);
+        Assert.Equal(csharpTarget ? "World.cs" : "Gameplay/Definitions.seg", valid.Location.Path);
+        Assert.Contains(workspace.Diagnostics, d => d.Id == "SEGDSL306" && d.Message.Contains("Required argument"));
+        Assert.Null(workspace.GetDefinition(callerPath, invalidSpan.Line, invalidSpan.Column));
+        // A failed lookup must not poison the subsequent valid lookup.
+        Assert.Equal(valid.Location, workspace.GetDefinition(callerPath, validSpan.Line, validSpan.Column)?.Location);
+    }
+
     [Fact]
     public void SemanticWorkspaceRenamesDslFunctionAcrossFiles()
     {
