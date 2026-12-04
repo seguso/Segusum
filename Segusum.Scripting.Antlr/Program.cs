@@ -24,13 +24,14 @@ var root = Path.GetFullPath(Option("--root") ??
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
 // SLL with LL fallback is the best aggregate result so far.
 var mode = Option("--mode") ?? "sll-ll";
+var syntaxProfile = args.Contains("--syntax-profile", StringComparer.Ordinal);
 if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
 var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
 if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
 var warmRuns = int.Parse(Option("--warm-runs") ?? "5", System.Globalization.CultureInfo.InvariantCulture);
 if (warmRuns < 0 || warmRuns > 20) throw new ArgumentOutOfRangeException("--warm-runs");
 // Keep the old 22 s hard deadline by default, including all warm repetitions.
-var hardLimitMs = checked(budgetMs * 2 + 6000);
+var hardLimitMs = checked((budgetMs * 2 + 6000) * (syntaxProfile ? 2 : 1));
 var files = new List<FileResult>();
 var failures = new List<string>();
 var timer = Stopwatch.StartNew();
@@ -75,12 +76,12 @@ FileResult Check(string path, string text)
         CheckLegacy(p.Document, p.Diagnostics);
         return new TimingSample(elapsed, bytes, null);
     }
-    TimingSample RunAntlr()
+    TimingSample RunAntlr(bool? llOnly = null)
     {
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var started = Stopwatch.GetTimestamp();
         var p = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
-            llOnly: mode == "ll", profile: false, buildAst: true);
+            llOnly: llOnly ?? (mode == "ll"), profile: false, buildAst: true);
         var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         CheckAntlr(p);
@@ -187,6 +188,45 @@ FileResult Check(string path, string text)
             Console.Error.WriteLine(result.Failure);
         }
     }
+    // Keep decision instrumentation out of the timings. Both variants run
+    // in the same worker, with the full AST and independent strict checks.
+    if (result.Passed && syntaxProfile)
+    {
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                _ = RunAntlr(false);
+                _ = RunAntlr(true);
+            }
+            var sll = new List<TimingSample>();
+            var ll = new List<TimingSample>();
+            for (int i = 0; i < 5; i++)
+            {
+                if (i % 2 == 0) { sll.Add(RunAntlr(false)); ll.Add(RunAntlr(true)); }
+                else { ll.Add(RunAntlr(true)); sll.Add(RunAntlr(false)); }
+            }
+            ModeProfile Profile(bool llOnly, List<TimingSample> samples)
+            {
+                var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
+                    llOnly: llOnly, profile: true, buildAst: true, detailedProfile: true);
+                CheckAntlr(parsed);
+                if (parsed.Ast == null || !AstComparison.Compare(legacy.Document, parsed.Ast, 1).Equal)
+                    throw new InvalidOperationException("Profiled AST mismatch: " + path);
+                return new(llOnly ? "ll" : "sll-ll", parsed.PredictionMode, samples.ToArray(),
+                    Median(samples.Select(x => x.Ms)), Median(samples.Select(x => (double)x.AllocatedBytes)),
+                    parsed.Attempts.ToArray());
+            }
+            result.SyntaxProfiles = new[] { Profile(false, sll), Profile(true, ll) };
+            Console.WriteLine($"SYNTAX PROFILE SLL/LL={result.SyntaxProfiles[0].MedianMs:0.00}ms LL={result.SyntaxProfiles[1].MedianMs:0.00}ms");
+        }
+        catch (Exception ex)
+        {
+            // Preserve the main correctness and performance results.
+            result.SyntaxProfileFailure = ex.ToString();
+            Console.Error.WriteLine(result.SyntaxProfileFailure);
+        }
+    }
     return result;
 }
 
@@ -245,6 +285,7 @@ FileResult CheckIsolated(string path, string content)
             "--name", path, "--worker-result", output, "--mode", mode, "--budget-ms", budgetMs.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "--warm-runs", warmRuns.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(arg);
+        if (syntaxProfile) psi.ArgumentList.Add("--syntax-profile");
         using var child = new Process { StartInfo = psi };
         void Log(string? line)
         {
@@ -413,6 +454,21 @@ try
             end
             """
     };
+    if (syntaxProfile)
+    {
+        // Characterize the real query boundary with and without a grouped
+        // condition. These are existing-language fixtures, not a syntax change.
+        foreach (var (name, expression) in new[]
+        {
+            ("query-simple", "[from things x where x.isHere select x]"),
+            ("query-simple-grouped", "[from things x where (x.isHere) select x]"),
+            ("query-call", "[from things x where actor.hasObject x select x]"),
+            ("query-call-grouped", "[from things x where (actor.hasObject x) select x]"),
+            ("query-compound", "[from things x where x.isHere and actor.hasObject x select x]"),
+            ("query-compound-grouped", "[from things x where (x.isHere and actor.hasObject x) select x]")
+        })
+            fixtures[name] = "world game\ndef example things: List<LogicObj>:\n    var result = " + expression + "\nend\n";
+    }
     foreach (var fixture in fixtures)
         files.Add(CheckIsolated("<fixture:" + fixture.Key + ">", fixture.Value));
 
@@ -442,10 +498,39 @@ var realFiles = files.Where(x => !x.Path.StartsWith("<fixture:", StringCompariso
 var warmRealFiles = realFiles.Where(x => x.Passed && x.Warm != null && x.Ast?.Equal == true).ToArray();
 bool warmComplete = warmRuns > 0 && realFiles.Length > 0 &&
     warmRealFiles.Length == realFiles.Length && failures.Count == 0;
+var profileFiles = realFiles.Where(x => x.SyntaxProfiles.Length == 2).ToArray();
+var profileComplete = syntaxProfile && files.Count > 0 && realFiles.Length > 0 &&
+    files.All(x => x.Passed && x.SyntaxProfiles.Length == 2) && failures.Count == 0;
+var rankedDecisions = new[] { "sll-ll", "ll" }.Select(requestedMode => new
+{
+    requestedMode,
+    measuredFiles = profileFiles.Length,
+    sumOfMediansMs = profileFiles.Sum(f => f.SyntaxProfiles.Single(m => m.RequestedMode == requestedMode).MedianMs),
+    decisions = profileFiles.SelectMany(f => f.SyntaxProfiles.Single(m => m.RequestedMode == requestedMode).Attempts)
+        .SelectMany(a => a.HotDecisions.Select(d => new { a.Mode, Decision = d }))
+        .GroupBy(x => new { x.Mode, x.Decision.Decision, x.Decision.Rule })
+        .Select(g => new
+        {
+            attemptMode = g.Key.Mode, decision = g.Key.Decision, rule = g.Key.Rule,
+            calls = g.Sum(x => x.Decision.Calls), totalMs = g.Sum(x => x.Decision.TotalMs),
+            meanMs = g.Sum(x => x.Decision.TotalMs) / g.Sum(x => x.Decision.Calls),
+            maxMs = g.Max(x => x.Decision.MaxMs),
+            fullContextAttempts = g.Sum(x => x.Decision.FullContextAttempts),
+            ambiguities = g.Sum(x => x.Decision.Ambiguities),
+            contextSensitivities = g.Sum(x => x.Decision.ContextSensitivities)
+        }).OrderByDescending(d => d.totalMs).ToArray()
+}).ToArray();
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
+    phase = syntaxProfile ? "tranche-8c-syntax-profile" : "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
+    syntaxProfile = syntaxProfile ? new
+    {
+        complete = profileComplete, measuredRealFiles = profileFiles.Length,
+        unprofiledRunsPerMode = 5, profiledRunsPerMode = 1,
+        note = "Decision timings are instrumented diagnostic samples, not end-to-end benchmark timings. LL full-context events differ from whole-file SLL bail/fallback.",
+        rankedDecisions
+    } : null,
     isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
     warmupRunsPerParser = 2, antlrBuildsAst = true, legacyBuildsAst = true,
     strictAstComparison = true,
@@ -487,7 +572,7 @@ else if (warmRuns > 0)
     Console.WriteLine($"WARM CORPUS incomplete: {warmRealFiles.Length}/{realFiles.Length} valid measured files");
 Console.WriteLine($"ANTLR grammar smoke: {(passed ? "PASS" : "FAIL")} ({files.Count(x => x.Passed)}/{files.Count})");
 Console.WriteLine("ANTLR grammar report: " + reportPath);
-return passed ? 0 : 1;
+return passed && (!syntaxProfile || profileComplete) ? 0 : 1;
 
 static int CountLegacyStatements(DslDocument doc)
 {
@@ -550,6 +635,8 @@ sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs
 sealed record WarmComparison(TimingSample[] LegacySamples, TimingSample[] AntlrSamples,
     double LegacyMedianMs, double AntlrMedianMs, double LegacyMedianAllocatedBytes,
     double AntlrMedianAllocatedBytes, double AntlrLexAndAdaptMedianMs, double AntlrAstBuildMedianMs);
+sealed record ModeProfile(string RequestedMode, string ActualMode, TimingSample[] Samples,
+    double MedianMs, double MedianAllocatedBytes, AntlrFrontend.AttemptMetrics[] Attempts);
 sealed record DeclarationDifference(int Index, int? LegacyOffset, int? AntlrOffset);
 sealed record FileResult(string Path, int Characters, string? LegacyWorld, int LegacyDeclarations,
     double LegacyMs, DslDiagnostic[] LegacyDiagnostics)
@@ -579,4 +666,6 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public double WorkerElapsedMs { get; set; }
     public AntlrFrontend.AttemptMetrics[] Attempts { get; set; } = Array.Empty<AntlrFrontend.AttemptMetrics>();
     public string[] WorkerLog { get; set; } = Array.Empty<string>();
+    public ModeProfile[] SyntaxProfiles { get; set; } = Array.Empty<ModeProfile>();
+    public string? SyntaxProfileFailure { get; set; }
 }

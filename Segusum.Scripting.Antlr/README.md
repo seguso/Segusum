@@ -205,3 +205,13 @@ path is yet a semantically equivalent production parser.
 Run **DSL: ANTLR listener benchmark Litgir (tranche 8a)** or the existing
 Benchmark --no-restore command. No change to grammar, production parser
 or extension.
+
+## Tranche 8c: syntax profiling
+
+Run from the Segusum repository root:
+
+```powershell
+dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore -- --syntax-profile
+```
+
+This opt-in experiment retains strict AST/span checks and subprocess isolation. Each valid source gets five uninstrumented full-AST runs per prediction mode, alternating order after two warmups, then one detailed warm diagnostic run per mode. The report ranks adaptive decisions across real files and includes bounded slow/conflict examples with original source offsets and excerpts, whole-file SLL bail sites, and LL full-context/ambiguity/context-sensitivity counts. Instrumented timings are diagnostic, not comparable to the uninstrumented end-to-end times. The six query fixtures isolate simple, call and compound predicates, with and without grouping. They do not change grammar or game files. A profile failure is separate from the existing equivalence result but produces a nonzero process exit code. The optional profile extends the per-worker hard deadline; normal runs retain the existing deadline.
