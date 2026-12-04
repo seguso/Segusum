@@ -31,6 +31,9 @@ internal sealed class ToolingHost
     private Dictionary<string, INamedTypeSymbol?> worldsById = new(StringComparer.Ordinal);
     private Dictionary<string, string?> worldIdBySegPath = new(StringComparer.OrdinalIgnoreCase);
     private DslParseCache parseCache = new();
+    private sealed record NavigationSnapshot(INamedTypeSymbol Target, string? OverlayPath, string? OverlayText, DslDeclarationIndex Index);
+    private NavigationSnapshot? diskNavigation;
+    private NavigationSnapshot? overlayNavigation;
 
     public async Task RunAsync()
     {
@@ -128,6 +131,8 @@ internal sealed class ToolingHost
             worldsById = new Dictionary<string, INamedTypeSymbol?>(StringComparer.Ordinal);
             worldIdBySegPath = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
             parseCache = new DslParseCache();
+            diskNavigation = null;
+            overlayNavigation = null;
             oldContext?.Dispose();
             if (oldContext != null)
             {
@@ -179,6 +184,8 @@ internal sealed class ToolingHost
         overlayPath = null;
         overlayText = null;
         overlayTarget = null;
+        diskNavigation = null;
+        overlayNavigation = null;
         await Task.CompletedTask;
     }
 
@@ -237,20 +244,52 @@ internal sealed class ToolingHost
         }
     }
 
+    private SemanticDefinition? TryIndexedDefinition(HostParams? p, CancellationToken ct)
+    {
+        if (context == null || p?.Path is not string path ||
+            !sourcesByPath.TryGetValue(NormalizePath(path), out var diskSource)) return null;
+        var target = FindWorld(context.Compilation, p) ?? world;
+        if (target == null) return null;
+        string? text = p.Text;
+        bool dirty = text != null && !string.Equals(text, diskSource.Text, StringComparison.Ordinal);
+        string? dirtyPath = dirty ? diskSource.Path : null;
+        string? dirtyText = dirty ? text : null;
+        var snapshot = dirty ? overlayNavigation : diskNavigation;
+        if (snapshot == null || !SymbolEqualityComparer.Default.Equals(snapshot.Target, target) ||
+            !string.Equals(snapshot.OverlayPath, dirtyPath, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(snapshot.OverlayText, dirtyText, StringComparison.Ordinal))
+        {
+            var timer = Stopwatch.StartNew();
+            var parsed = sources.Select(source =>
+            {
+                ct.ThrowIfCancellationRequested();
+                bool isOverlay = dirty && string.Equals(source.Path, dirtyPath, StringComparison.OrdinalIgnoreCase);
+                var actual = isOverlay ? new DslSource(source.Path, dirtyText!) : source;
+                return (actual, parseCache.Get(actual, isOverlay, out _, ct));
+            }).ToArray();
+            var index = new DslDeclarationIndex(context.Compilation, target, parsed, context.SemanticIndexes);
+            ct.ThrowIfCancellationRequested();
+            snapshot = new NavigationSnapshot(target, dirtyPath, dirtyText, index);
+            if (dirty) overlayNavigation = snapshot;
+            else diskNavigation = snapshot;
+            Console.Error.WriteLine($"definitionIndex buildMs={timer.Elapsed.TotalMilliseconds:0.0} overlay={dirty} sources={parsed.Length}");
+        }
+        return snapshot.Index.TryGetDefinition(diskSource.Path, p.Line ?? 1, p.Column ?? 1, ct);
+    }
+
     private object? Definition(HostParams? p, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
-        var wasCached = semantic != null || IsOverlayCacheHit(p);
+        var indexed = TryIndexedDefinition(p, ct);
+        if (indexed != null)
+        {
+            Console.Error.WriteLine($"definition project={projectPath} route=declaration-index semanticBuild=0ms total={stopwatch.Elapsed.TotalMilliseconds:0.0}ms found=True");
+            return ToDto(indexed);
+        }
         var result = Workspace(p, ct).GetDefinition(p?.Path ?? "", p?.Line ?? 1, p?.Column ?? 1);
-        stopwatch.Stop();
-        Console.Error.WriteLine($"definition project={projectPath} semanticBuild={(wasCached ? 0 : stopwatch.Elapsed.TotalMilliseconds):0}ms lookup={(wasCached ? stopwatch.Elapsed.TotalMilliseconds : 0):0}ms total={stopwatch.Elapsed.TotalMilliseconds:0}ms found={result != null}");
+        Console.Error.WriteLine($"definition project={projectPath} route=semantic-fallback total={stopwatch.Elapsed.TotalMilliseconds:0.0}ms found={result != null}");
         return result == null ? null : ToDto(result);
     }
-
-    private bool IsOverlayCacheHit(HostParams? parameters)
-        => overlaySemantic != null && parameters?.Text != null && parameters.Path != null &&
-           string.Equals(overlayPath, parameters.Path, StringComparison.OrdinalIgnoreCase) &&
-           string.Equals(overlayText, parameters.Text, StringComparison.Ordinal);
 
     private async Task<object> ReferencesAsync(HostParams? p, CancellationToken ct)
     {

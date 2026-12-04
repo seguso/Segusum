@@ -10,10 +10,10 @@ Open the Segusum repository in VS Code and run **DSL: baseline Litgir (tranche 1
 
 ```sh
 node Segusum.VSCode/test/semanticBaseline.mjs --build --project "/path/to/WebApiLitGir.csproj"
-dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --filter FullyQualifiedName~Baseline_DefinitionWithMissingRequiredArgument
+dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --filter FullyQualifiedName~DefinitionWithMissingRequiredArgument
 ```
 
-The report goes to the OS temp directory by default (or pass --report). It records commits, tracked working-tree changes, host stderr with existing parser/binder/MSBuild timings, and end-to-end cold/warm, dirty-overlay, completion, references, invalidation and concurrent-request queue timings. Missing definitions are observations, not benchmark crashes. Host/protocol failures produce a nonzero exit code. The regression test intentionally records the current invalid-call behavior; invert that assertion in tranche 2, without weakening the compiler diagnostics.
+The report goes to the OS temp directory by default (or pass --report). It records commits, tracked working-tree changes, host stderr with existing parser/binder/MSBuild timings, and end-to-end cold/warm, dirty-overlay, completion, references, invalidation and concurrent-request queue timings. Missing definitions are observations, not benchmark crashes. Host/protocol failures produce a nonzero exit code. The tranche 2 regression now expects navigation to succeed for unique declarations despite missing arguments, while preserving compiler diagnostics and keeping rename/references on bound symbols.
 
 ## Acceptance and scope
 
@@ -26,3 +26,7 @@ The report goes to the OS temp directory by default (or pass --report). It recor
 ## First observed baseline (2026-12-04)
 
 Segusum af713e54, Litgir 1092d818, clean tracked trees, Windows x64, Xeon W-2145. Initialize 9742 ms; invalidate 4765 ms; first definition 1826 ms; warm median 11.7 ms; changed text 805 ms (72.4 ms parse, 703 ms binding); concurrent definition 1051 ms (1043 ms before execution); references 1039 ms. All tested definitions found the C# declaration in worldBeforeRoomChange.cs:80. The original interactive failure was not reproduced. The nominal saved snapshot was treated as an overlay by the host; a UTF-8 BOM mismatch is a plausible explanation, not established from the log alone. The runner now strips a UTF-8 BOM, so the next run may differ in disk/overlay cache behavior. Keep the original report as a historical baseline, not a strictly identical workload for that distinction.
+
+## Tranche 2: declaration-only navigation
+
+Definition first consults a lightweight AST index for explicit unqualified calls and unique DSL function declarations. It shares the parse cache and C# candidate-discovery rules with the binder, without binding arguments or rebuilding all references. Qualified calls, bare expression identifiers, overloads, mixed-world snapshots and syntactically malformed snapshots fall back to the existing semantic workspace. Navigation-only recovery does not participate in rename or Find References. The host retains separate disk/dirty navigation snapshots and clears them on invalidation. The report now logs route=declaration-index or route=semantic-fallback. No syntax changes.

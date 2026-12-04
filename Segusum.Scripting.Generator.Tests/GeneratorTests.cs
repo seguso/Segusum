@@ -380,13 +380,12 @@ public sealed class GeneratorTests
         Assert.Contains("Cannot rename 'first' to 'second'", parameterRename.Diagnostics.Single().Message, StringComparison.Ordinal);
     }
 
-    // Tranche 1: characterize the current navigation defect, not the desired
-    // behavior. Tranche 2 must change the invalid-call assertion to a definition
-    // at the same declaration as the valid call, retaining the diagnostic.
+    // Navigation recovers a unique declaration, without turning an invalid
+    // invocation into a bound reference or a rename target.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Baseline_DefinitionWithMissingRequiredArgument(bool csharpTarget)
+    public void DefinitionWithMissingRequiredArgument(bool csharpTarget)
     {
         const string callerPath = "Gameplay/Caller.seg";
         const string callerText = "world game\ndef caller:\n    target 1\n    target\nend\n";
@@ -400,8 +399,10 @@ public sealed class GeneratorTests
         Assert.Equal("target", valid!.DisplayName);
         Assert.Equal(csharpTarget ? "World.cs" : "Gameplay/Definitions.seg", valid.Location.Path);
         Assert.Contains(workspace.Diagnostics, d => d.Id == "SEGDSL306" && d.Message.Contains("Required argument"));
-        Assert.Null(workspace.GetDefinition(callerPath, invalidSpan.Line, invalidSpan.Column));
-        // A failed lookup must not poison the subsequent valid lookup.
+        Assert.Equal(valid.Location, workspace.GetDefinition(callerPath, invalidSpan.Line, invalidSpan.Column)?.Location);
+        Assert.Empty(workspace.FindReferences(callerPath, invalidSpan.Line, invalidSpan.Column));
+        Assert.False(workspace.RenameSymbol(callerPath, invalidSpan.Line, invalidSpan.Column, "newTarget").Succeeded);
+        // Navigation recovery must not poison the subsequent valid lookup.
         Assert.Equal(valid.Location, workspace.GetDefinition(callerPath, validSpan.Line, validSpan.Column)?.Location);
     }
 

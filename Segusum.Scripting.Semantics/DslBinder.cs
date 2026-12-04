@@ -780,12 +780,19 @@ public sealed class DslBinder
         if (functions.TryGetValue(NormalizeKey(call.Name), out var function)) { var result = BindArgumentList(call, function.Parameters.Select(p => new ParameterInfo(p.Name, TypeOf(p.Type), false)).ToArray(), scope, contextualIt); if (result.Call == null) { ReportFailure(call, new[] { result }); return null; } RecordDslReference(call.Name, call.NameSpan, BoundSymbolKind.Function, function.Name, "invocation"); model.Calls[call] = new BoundCall(null, Name(function.Name), result.Call.Arguments, TypeOf(function.ReturnType ?? "void")); return TypeOf(function.ReturnType ?? "void"); }
         var staticReceiver = call.Receiver is IdentifierExpression staticName && TryGetTypeBySimpleNameAndMember(staticName.Name, call.Name, out var staticType) ? staticType : null;
         var receiverType = staticReceiver != null ? staticReceiver : call.Receiver == null ? null : BindExpression(call.Receiver, scope, contextualIt);
-        var exactMethods = staticReceiver != null
-            ? staticReceiver.GetMembers(call.Name).OfType<IMethodSymbol>().Where(x => x.IsStatic).ToArray()
-            : (receiverType == null ? AllMembers(call.Name) : MembersOf(receiverType, call.Name).Where(x => Accessible(x, receiverType))).OfType<IMethodSymbol>().ToArray();
-        var fallbackMembers = receiverType == null ? DslNames.Candidates(call.Name).Skip(1).SelectMany(AllMembers) : MembersOf(receiverType).Where(x => Accessible(x, receiverType) && NormalizeKey(x.Name) == NormalizeKey(call.Name));
-        var extensionMethods = receiverType == null ? Enumerable.Empty<IMethodSymbol>() : ExtensionMethodsOf(receiverType, call.Name);
-        var methods = (exactMethods.Length != 0 ? exactMethods : fallbackMembers.OfType<IMethodSymbol>().Concat(extensionMethods)).Where(m => NormalizeKey(m.Name) == NormalizeKey(call.Name)).GroupBy(m => m.ToDisplayString()).Select(g => g.First()).ToArray();
+        IMethodSymbol[] candidates;
+        if (receiverType == null)
+            candidates = GetUnqualifiedCallCandidates(call.Name);
+        else
+        {
+            var exactMethods = staticReceiver != null
+                ? staticReceiver.GetMembers(call.Name).OfType<IMethodSymbol>().Where(x => x.IsStatic).ToArray()
+                : MembersOf(receiverType, call.Name).Where(x => Accessible(x, receiverType)).OfType<IMethodSymbol>().ToArray();
+            var fallbackMembers = MembersOf(receiverType).Where(x => Accessible(x, receiverType) && NormalizeKey(x.Name) == NormalizeKey(call.Name));
+            candidates = (exactMethods.Length != 0 ? exactMethods : fallbackMembers.OfType<IMethodSymbol>().Concat(ExtensionMethodsOf(receiverType, call.Name)))
+                .Where(m => NormalizeKey(m.Name) == NormalizeKey(call.Name)).ToArray();
+        }
+        var methods = candidates.GroupBy(m => m.ToDisplayString()).Select(g => g.First()).ToArray();
         if (methods.Length == 0) { Report("SEGDSL305", $"Unknown function or method '{call.Name}'.", call.Span); return null; }
         var results = methods.Select(m => TryBind(call, m, scope, contextualIt)).ToArray();
         var applicable = results.Where(x => x.Call != null).OrderBy(x => x.Score).ToArray();
@@ -798,6 +805,19 @@ public sealed class DslBinder
         RecordReference(call.Name, call.NameSpan, BoundSymbolKind.CSharpMethod, boundCall.Method, null, "invocation");
         model.Calls[call] = boundCall; return boundCall.ReturnType;
     }
+    // Candidate discovery is independent of argument binding. Keep exact-name
+    // precedence and accessibility identical for the compiler and editor.
+    // Return the raw candidates so navigation can refuse ambiguous identities
+    // rather than collapsing them by their display text.
+    public IMethodSymbol[] GetUnqualifiedCallCandidates(string name)
+    {
+        var exact = AllMembers(name).OfType<IMethodSymbol>().ToArray();
+        var candidates = exact.Length != 0
+            ? exact.AsEnumerable()
+            : DslNames.Candidates(name).Skip(1).SelectMany(AllMembers).OfType<IMethodSymbol>();
+        return candidates.Where(m => NormalizeKey(m.Name) == NormalizeKey(name)).ToArray();
+    }
+
     private sealed record ParameterInfo(string Name, ITypeSymbol? Type, bool Optional, bool IsParams = false, IParameterSymbol? Symbol = null);
     private CandidateResult TryBind(CallExpression call, IMethodSymbol method, Dictionary<string, ITypeSymbol> scope, ITypeSymbol? contextualIt)
         => profile.Measure("TryBind", () => TryBindCore(call, method, scope, contextualIt));

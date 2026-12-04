@@ -93,6 +93,7 @@ public sealed class DslSemanticWorkspace
     private string[]? completionNames;
     private readonly object completionNamesGate = new();
     private readonly Dictionary<string, DslSemanticReference[]> referencesByPath;
+    private readonly Lazy<DslDeclarationIndex> declarationIndex;
     private readonly List<DslDiagnostic> diagnostics = new();
     private Solution roslynSolution => workspaceContext.Solution;
 
@@ -139,6 +140,11 @@ public sealed class DslSemanticWorkspace
             if (reused) reusedChars += source.Text.Length;
             Console.Error.WriteLine($"semanticParse cache={(reused ? "reuse" : "parse")} path={source.Path} chars={source.Text.Length} lines={CountLines(source.Text)} declarations={parsed.Document.Declarations.Count} elapsed={fileTimer.Elapsed.TotalMilliseconds:0.0}ms");
         }
+        // Construct the navigation-only index on demand from the exact ASTs
+        // used by this semantic snapshot, with no second parsing pass.
+        declarationIndex = new Lazy<DslDeclarationIndex>(() => new DslDeclarationIndex(
+            compilation, world, parsedSources.Select(x => (x.Source, new DslParseResult(x.Document, x.Diagnostics))),
+            workspaceContext.SemanticIndexes));
         diagnosticsParseTimer.Stop();
         ParseCacheMilliseconds = diagnosticsParseTimer.Elapsed.TotalMilliseconds;
         Console.Error.WriteLine($"semanticParseTotal pass=diagnostics elapsed={diagnosticsParseTimer.Elapsed.TotalMilliseconds:0.0}ms files={this.sources.Count}");
@@ -221,7 +227,7 @@ public sealed class DslSemanticWorkspace
 
     public async Task<IReadOnlyList<SemanticReference>> FindReferencesAsync(string path, int line, int column, CancellationToken cancellationToken = default)
     {
-        var definition = GetDefinition(path, line, column);
+        var definition = GetBoundDefinition(path, line, column);
         if (definition == null) return Array.Empty<SemanticReference>();
         var dsl = model.ReferencesByNode
             .Where(x => SameSymbol(x.CSharpSymbol, definition.CSharpSymbol) || SameDsl(x.DslSymbol, definition.DslSymbol))
@@ -253,7 +259,13 @@ public sealed class DslSemanticWorkspace
         return dsl.OrderBy(x => x.Location.Path, StringComparer.Ordinal).ThenBy(x => x.Location.Span.Start).ToArray();
     }
 
+    // Navigation can recover a unique declaration even when the invocation
+    // cannot be bound. Refactoring and Find References deliberately use only
+    // authoritative bound references, not this navigation-only result.
     public SemanticDefinition? GetDefinition(string path, int line, int column)
+        => GetBoundDefinition(path, line, column) ?? declarationIndex.Value.TryGetDefinition(path, line, column);
+
+    private SemanticDefinition? GetBoundDefinition(string path, int line, int column)
     {
         var totalTimer = Stopwatch.StartNew();
         var referenceTimer = Stopwatch.StartNew();
@@ -298,7 +310,7 @@ public sealed class DslSemanticWorkspace
         var definitionTimer = Stopwatch.StartNew();
         if (string.IsNullOrWhiteSpace(newName) || !Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(newName))
             return new RenameResult(Array.Empty<WorkspaceTextEdit>(), new[] { new DslDiagnostic("SEGTOOL001", "The new name is not a valid identifier.", new SourceSpan(path, 0, 0, line, column)) });
-        var definition = GetDefinition(path, line, column);
+        var definition = GetBoundDefinition(path, line, column);
         cancellationToken.ThrowIfCancellationRequested();
         definitionTimer.Stop();
         if (definition == null)

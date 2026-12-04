@@ -155,6 +155,11 @@ try {
   if (child.exitCode == null && child.signalCode == null) child.kill();
   await closed;
   report.stderr = report.stderr.join('');
+  report.definitionRoutes = {
+    declarationIndex: (report.stderr.match(/route=declaration-index\b/g) ?? []).length,
+    semanticFallback: (report.stderr.match(/route=semantic-fallback\b/g) ?? []).length
+  };
+  console.log('Definition routes: ' + JSON.stringify(report.definitionRoutes));
   fs.writeFileSync(destination, JSON.stringify(report, null, 2));
   console.log('Baseline report: ' + destination);
 }
