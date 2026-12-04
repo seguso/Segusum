@@ -1000,9 +1000,9 @@ public static class CSharpToSegTranspiler
             ? args.FirstOrDefault(x => x.NameColon?.Name.Identifier.ValueText == "fullSentenceUntransl")?.Expression
                 ?? (args.ElementAtOrDefault(2) is { NameColon: null } positionalPhrase ? positionalPhrase.Expression : null)
             : null;
-        if (phrase is not null && phrase is not AnonymousFunctionExpressionSyntax) sb.Append("  phrase ").AppendLine(LiteralOrExpression(phrase));
+        if (phrase is not null && phrase is not AnonymousFunctionExpressionSyntax) sb.Append("  phrase ").AppendLine(Nested(phrase));
         var explanation = args.FirstOrDefault(x => x.NameColon?.Name.Identifier.ValueText == "explanation")?.Expression ?? (kind == "use-for" ? args.ElementAtOrDefault(2)?.Expression : null);
-        if (explanation is not null && explanation is not AnonymousFunctionExpressionSyntax) sb.Append("  exp ").AppendLine(LiteralOrExpression(explanation));
+        if (explanation is not null && explanation is not AnonymousFunctionExpressionSyntax) sb.Append("  exp ").AppendLine(Nested(explanation));
         var possible = args.FirstOrDefault(x => x.NameColon?.Name.Identifier.ValueText == "isPossibleNow")?.Expression;
         if (possible is AnonymousFunctionExpressionSyntax lambda)
         {
@@ -1090,7 +1090,7 @@ public static class CSharpToSegTranspiler
                     sb.Append(indent).AppendLine("end"); break;
                 case ExpressionStatementSyntax x when x.Expression is AssignmentExpressionSyntax a:
                     if (a.Right is InvocationExpressionSyntax add && CallName(add) == "addToCycle") EmitCycleChain(add, sb, diagnostics, level, partial, true, contextRoot);
-                    else if (a.Left.ToString().EndsWith("textInputToShow", StringComparison.Ordinal)) sb.Append(indent).Append("text-input ").AppendLine(Expression(a.Right));
+                    else if (a.Left.ToString().EndsWith("textInputToShow", StringComparison.Ordinal)) sb.Append(indent).Append("text-input ").AppendLine(Nested(a.Right));
                     else AppendFormattedExpression(sb, indent + Expression(a.Left) + " " + a.OperatorToken.Text + " ", a.Right, level); break;
                 case ExpressionStatementSyntax x when x.Expression is InvocationExpressionSyntax i:
                     EmitInvocation(i, sb, diagnostics, level, partial, IsConsecutiveAdd(statementArray, statementIndex), contextRoot); break;
@@ -1099,7 +1099,7 @@ public static class CSharpToSegTranspiler
                 case ExpressionStatementSyntax x when x.Expression is PrefixUnaryExpressionSyntax p && p.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression):
                     sb.Append(indent).Append(Expression(p.Operand)).AppendLine("++"); break;
                 case ForEachStatementSyntax x:
-                    sb.Append(indent).Append("for ").Append(x.Identifier.ValueText).Append(" in ").AppendLine(Expression(x.Expression) + ":");
+                    sb.Append(indent).Append("for ").Append(x.Identifier.ValueText).Append(" in ").AppendLine(Nested(x.Expression) + ":");
                     EmitStatements(x.Statement is BlockSyntax fb ? fb.Statements : new[] { x.Statement }, sb, diagnostics, level + 1, partial, includeComments, contextRoot);
                     sb.Append(indent).AppendLine("end");
                     break;
@@ -1156,7 +1156,7 @@ public static class CSharpToSegTranspiler
                 case EmptyStatementSyntax: break;
                 case LocalFunctionStatementSyntax: break;
                 case ReturnStatementSyntax x:
-                    if (x.Expression != null) AppendFormattedExpression(sb, indent + "ret ", x.Expression, level);
+                    if (x.Expression != null) sb.Append(indent).Append("ret ").AppendLine(Nested(x.Expression));
                     else sb.Append(indent).AppendLine("ret");
                     break;
                 default: Unsupported(statement, diagnostics, "unsupported statement " + statement.Kind(), partial, sb, level); break;
@@ -1233,7 +1233,7 @@ public static class CSharpToSegTranspiler
     {
         var indent = Indent(level); var name = invocation.Expression.ToString();
         if (CallName(invocation) == "addToCycle") { EmitCycleChain(invocation, sb, diagnostics, level, partial, !omitConsecutiveCycleEnd, contextRoot); return; }
-        if (CallName(invocation) == "execNextInCycle") { sb.Append(indent).Append("next ").AppendLine(Arg(invocation.ArgumentList.Arguments, 0)); return; }
+        if (CallName(invocation) == "execNextInCycle") { sb.Append(indent).Append("next ").AppendLine(Nested(invocation.ArgumentList.Arguments[0].Expression)); return; }
         if (CallName(invocation) == "startCycle") { Unsupported(invocation, diagnostics, "startCycle must be assigned to a cycle variable", partial, sb, level); return; }
         if (name is "dial" or "nar" or "narText" or "narRoom" or "narImg")
         {
@@ -1259,7 +1259,7 @@ public static class CSharpToSegTranspiler
         if (name is "finishGame" or "finish") { sb.Append(indent).AppendLine("finish-game"); return; }
         if (name == "doNotAdvanceTime") { sb.Append(indent).AppendLine("do-not-advance-time"); return; }
         if (name == "preventRoomChange") { sb.Append(indent).AppendLine("prevent-room-change"); return; }
-        if (name == "setIfNeverHappened") { sb.Append(indent).Append("mark-happened-once ").AppendLine(Arg(invocation.ArgumentList.Arguments, 0)); return; }
+        if (name == "setIfNeverHappened") { sb.Append(indent).Append("mark-happened-once ").AppendLine(Nested(invocation.ArgumentList.Arguments[0].Expression)); return; }
         try { sb.Append(indent).AppendLine(Expression(invocation)); }
         catch (InvalidOperationException ex) { Unsupported(invocation, diagnostics, ex.Message, partial, sb, level); }
     }
@@ -1319,7 +1319,7 @@ public static class CSharpToSegTranspiler
         var repeat = EnumValue(args, "Repeat", "OnlyOnce", "Forever");
         var lambdas = args.Select(x => x.Expression).OfType<AnonymousFunctionExpressionSyntax>().ToArray();
         var predicateSyntax = lambdas.Length > 1 ? CycleExpressionSyntax(lambdas[0]) : null;
-        var predicate = predicateSyntax is null ? null : Expression(predicateSyntax);
+        var predicate = predicateSyntax is null ? null : Nested(predicateSyntax);
         var body = lambdas.Length == 0 ? null : lambdas[^1].Body as BlockSyntax;
         sb.Append(indent).Append("add ").Append(cycle).Append(' ').Append(id);
         if (important == "Important") sb.Append(" important");
@@ -1348,7 +1348,7 @@ public static class CSharpToSegTranspiler
         else if (title is null)
             Unsupported(invocation, diagnostics, "NamedCutSceneId title cannot be resolved structurally", partial, sb, level);
         sb.Append(indent).Append("named-cutscene ").Append(id).Append(' ').Append(title ?? "\"\"");
-        foreach (var arg in invocation.ArgumentList.Arguments.Skip(1)) sb.Append(' ').Append(Expression(arg.Expression));
+        foreach (var arg in invocation.ArgumentList.Arguments.Skip(1)) sb.Append(' ').Append(Nested(arg.Expression));
         sb.AppendLine(":");
         if (statement is BlockSyntax block) EmitStatements(block.Statements, sb, diagnostics, level + 1, partial, true, contextRoot);
         sb.Append(indent).AppendLine("end");
@@ -1667,25 +1667,43 @@ public static class CSharpToSegTranspiler
             IdentifierNameSyntax x => x.Identifier.ValueText,
             ThisExpressionSyntax => "this",
             LiteralExpressionSyntax x => EmitLiteral(x),
-            ParenthesizedExpressionSyntax x => "(" + Expression(x.Expression) + ")",
-            PrefixUnaryExpressionSyntax x when x.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalNotExpression) => "not " + Expression(x.Operand),
+            ParenthesizedExpressionSyntax x => Nested(x.Expression),
+            PrefixUnaryExpressionSyntax x when x.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalNotExpression) => "not " + Nested(x.Operand),
             PrefixUnaryExpressionSyntax x when x.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.UnaryMinusExpression) => "-" + Expression(x.Operand),
             PrefixUnaryExpressionSyntax x when x.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.UnaryPlusExpression) => "+" + Expression(x.Operand),
             BinaryExpressionSyntax x when TryEmitRandomModulo(x, out var random) => random,
-            BinaryExpressionSyntax x => Expression(x.Left) + " " + BinaryOperator(x.Kind()) + " " + Expression(x.Right),
+            BinaryExpressionSyntax x => Operand(x.Left) + " " + BinaryOperator(x.Kind()) + " " + Operand(x.Right),
             InvocationExpressionSyntax x when TryEmitListComprehension(x, out var comprehension) => comprehension,
             InvocationExpressionSyntax x when TryEmitCollectionBuilder(x, out var collection) => collection,
-            MemberAccessExpressionSyntax x => Expression(x.Expression) + "." + x.Name.Identifier.ValueText,
+            MemberAccessExpressionSyntax x => Nested(x.Expression) + "." + x.Name.Identifier.ValueText,
             InvocationExpressionSyntax x => EmitCallExpression(x),
             CollectionExpressionSyntax x => "[" + string.Join(", ", x.Elements.Select(EmitCollectionElement)) + "]",
             ArrayCreationExpressionSyntax x when x.Initializer is not null => EmitArrayInitializer(x.Initializer),
             ImplicitArrayCreationExpressionSyntax x => EmitArrayInitializer(x.Initializer),
             ObjectCreationExpressionSyntax x when x.ArgumentList?.Arguments.Count == 0 && x.Initializer is null && x.Type is GenericNameSyntax generic && generic.Identifier.ValueText == "List" => "[]",
-            ConditionalExpressionSyntax x => "if " + Expression(x.Condition) + " then " + Expression(x.WhenTrue) + " else " + Expression(x.WhenFalse),
-            ArgumentSyntax x => (x.NameColon is null ? "" : x.NameColon.Name.Identifier.ValueText + ": ") + Expression(x.Expression),
+            ConditionalExpressionSyntax x => "if " + Nested(x.Condition) + " then " + Nested(x.WhenTrue) + " else " + Nested(x.WhenFalse),
+            ArgumentSyntax x => ExpressionForCallArgument(x),
             _ => throw new InvalidOperationException("Unsupported C# expression: " + node.Kind())
         };
     }
+
+    private static string Nested(SyntaxNode? node)
+    {
+        if (node is ParenthesizedExpressionSyntax p) return Nested(p.Expression);
+        if (node is InvocationExpressionSyntax invocation)
+        {
+            if (TryEmitListComprehension(invocation, out var query)) return query;
+            if (TryEmitCollectionBuilder(invocation, out var collection)) return collection;
+            return EmitCallExpression(invocation, nested: true);
+        }
+        var rendered = Expression(node);
+        return node is BinaryExpressionSyntax or ConditionalExpressionSyntax or PrefixUnaryExpressionSyntax
+            ? "(" + rendered + ")" : rendered;
+    }
+
+    private static string Operand(ExpressionSyntax node)
+        => node is InvocationExpressionSyntax or ConditionalExpressionSyntax or PrefixUnaryExpressionSyntax or ParenthesizedExpressionSyntax
+            ? Nested(node) : Expression(node);
 
     private static bool TryEmitListComprehension(InvocationExpressionSyntax invocation, out string result)
     {
@@ -1696,8 +1714,8 @@ public static class CSharpToSegTranspiler
             && source.ArgumentList.Arguments[0].Expression is SimpleLambdaExpressionSyntax countPredicate
             && countPredicate.Body is ExpressionSyntax countBody)
         {
-            result = "[from " + Expression(countMember.Expression) + " " + countPredicate.Parameter.Identifier.ValueText
-                + " where " + Expression(countBody) + " select " + countPredicate.Parameter.Identifier.ValueText + "].Count";
+            result = "[from " + Nested(countMember.Expression) + " " + countPredicate.Parameter.Identifier.ValueText
+                + " where (" + Expression(countBody) + ") select " + countPredicate.Parameter.Identifier.ValueText + "].Count";
             return true;
         }
         if ((CallName(source) == "ToList" || CallName(source) == "ToArray") && source.ArgumentList.Arguments.Count == 0
@@ -1715,7 +1733,7 @@ public static class CSharpToSegTranspiler
             return false;
 
         var item = predicateLambda.Parameter.Identifier.ValueText;
-        result = "[from " + Expression(collection) + " " + item + " where " + Expression(predicate) + " select " + item + "]";
+        result = "[from " + Nested(collection) + " " + item + " where (" + Expression(predicate) + ") select " + item + "]";
         return true;
     }
 
@@ -1744,10 +1762,10 @@ public static class CSharpToSegTranspiler
         }
         else
         {
-            items.Add(Expression(receiver));
+            items.Add(Nested(receiver));
         }
 
-        items.Add(Expression(invocation.ArgumentList.Arguments[0].Expression));
+        items.Add(Nested(invocation.ArgumentList.Arguments[0].Expression));
         result = "[" + string.Join(", ", items) + "]";
         return true;
     }
@@ -1765,9 +1783,9 @@ public static class CSharpToSegTranspiler
             return;
         }
 
-        sb.Append(prefix).Append(Expression(clauses[0].Expression));
+        sb.Append(prefix).Append(Operand(clauses[0].Expression));
         foreach (var clause in clauses.Skip(1))
-            sb.AppendLine().Append(Indent(level + 1)).Append(clause.Operator).Append(' ').Append(Expression(clause.Expression));
+            sb.AppendLine().Append(Indent(level + 1)).Append(clause.Operator).Append(' ').Append(Operand(clause.Expression));
         sb.AppendLine();
     }
 
@@ -1801,25 +1819,25 @@ public static class CSharpToSegTranspiler
             || !bound.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NumericLiteralExpression)
             || !int.TryParse(bound.Token.ValueText, out var n)
             || n <= 0) return false;
-        result = "random " + n + " == 0";
+        result = "(random " + n + ") == 0";
         return true;
     }
 
     private static string EmitCollectionElement(CollectionElementSyntax element)
         => element is ExpressionElementSyntax expression
-            ? Expression(expression.Expression)
+            ? Nested(expression.Expression)
             : throw new InvalidOperationException("Unsupported C# collection element: " + element.Kind());
 
     private static string EmitArrayInitializer(InitializerExpressionSyntax initializer)
-        => "[" + string.Join(", ", initializer.Expressions.Select(Expression)) + "]";
+        => "[" + string.Join(", ", initializer.Expressions.Select(Nested)) + "]";
 
-    private static string EmitCallExpression(InvocationExpressionSyntax invocation)
+    private static string EmitCallExpression(InvocationExpressionSyntax invocation, bool nested = false)
     {
         var name = invocation.Expression is MemberAccessExpressionSyntax member ? member.Name.Identifier.ValueText : invocation.Expression.ToString();
         if (name == "ToArray" && invocation.ArgumentList.Arguments.Count == 0
             && invocation.Expression is MemberAccessExpressionSyntax toArray
             && toArray.Expression is InvocationExpressionSyntax materialized)
-            return Expression(materialized);
+            return nested ? Nested(materialized) : Expression(materialized);
         if (name == "translatable"
             && invocation.ArgumentList.Arguments.Count == 0
             && invocation.Expression is MemberAccessExpressionSyntax translatableMember
@@ -1831,7 +1849,8 @@ public static class CSharpToSegTranspiler
             if (invocation.Expression is not MemberAccessExpressionSyntax anyMember
                 || invocation.ArgumentList.Arguments[0].Expression is not LambdaExpressionSyntax lambda)
                 throw new InvalidOperationException("Unsupported Any predicate shape");
-            return EmitAnyQuery(anyMember.Expression, lambda);
+            var query = EmitAnyQuery(anyMember.Expression, lambda);
+            return nested ? "(" + query + ")" : query;
         }
         if (invocation.ArgumentList.Arguments.Any(x => x.Expression is AnonymousFunctionExpressionSyntax or LambdaExpressionSyntax || x.RefKindKeyword.RawKind != 0))
             throw new InvalidOperationException("Unsupported C# call: " + name);
@@ -1840,25 +1859,20 @@ public static class CSharpToSegTranspiler
         // the parser consume a malformed expression indefinitely, besides
         // losing the actual SEG call structure.
         var receiver = invocation.Expression is MemberAccessExpressionSyntax memberAccess
-            ? (memberAccess.Expression is InvocationExpressionSyntax or ConditionalExpressionSyntax
-                ? "(" + Expression(memberAccess.Expression) + ")"
-                : Expression(memberAccess.Expression)) + "." + memberAccess.Name.Identifier.ValueText
+            ? Nested(memberAccess.Expression) + "." + memberAccess.Name.Identifier.ValueText
             : name;
         var callArguments = invocation.ArgumentList.Arguments.Select(ExpressionForCallArgument).ToList();
-        return callArguments.Count == 0
-            ? receiver
-            : receiver + " " + string.Join(" ", callArguments);
+        if (nested) return "(" + receiver + (callArguments.Count == 0 ? "" : " " + string.Join(" ", callArguments)) + ")";
+        return receiver + (callArguments.Count == 0 ? " ()" : " " + string.Join(" ", callArguments));
     }
 
     private static string ExpressionForCallArgument(ArgumentSyntax argument)
     {
         var expression = argument.Expression;
-        var value = expression is InvocationExpressionSyntax or ConditionalExpressionSyntax
-            ? "(" + Expression(expression) + ")"
-            : Expression(expression);
+        var value = Nested(expression);
         return argument.NameColon is null
             ? value
-            : argument.NameColon.Name.Identifier.ValueText + ": " + value;
+            : argument.NameColon.Name.Identifier.ValueText + "=" + value;
     }
 
     private static string EmitAnyQuery(ExpressionSyntax collection, LambdaExpressionSyntax lambda)
@@ -1872,7 +1886,7 @@ public static class CSharpToSegTranspiler
         };
         if (lambda.Body is BlockSyntax)
             throw new InvalidOperationException("Unsupported Any predicate block lambda");
-        return "exists [from " + Expression(collection) + " " + parameter + " where " + Expression(lambda.Body) + "]";
+        return "exists [from " + Nested(collection) + " " + parameter + " where " + Nested(lambda.Body) + "]";
     }
 
     private static string BinaryOperator(Microsoft.CodeAnalysis.CSharp.SyntaxKind kind) => kind switch
@@ -1960,17 +1974,18 @@ public static class CSharpToSegTranspiler
 
     private static string FormatConditionText(string prefix, string continuationPrefix, string rendered, string suffix, ExpressionSyntax? syntax = null)
     {
+        if (syntax == null) return prefix + rendered + suffix;
         var clauses = new List<(string Operator, ExpressionSyntax Expression)>();
-        if (syntax is not null && syntax is BinaryExpressionSyntax binary)
+        if (syntax is BinaryExpressionSyntax binary)
         {
             var op = binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression) ? "and" : binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression) ? "or" : null;
             if (op is not null) CollectConditionClauses(binary, op, clauses);
         }
-        if (clauses.Count < 3 && rendered.Length <= 100) return prefix + rendered + suffix;
-        if (clauses.Count == 0) return prefix + rendered + suffix;
-        var result = new StringBuilder(prefix).Append(Expression(clauses[0].Expression));
-        foreach (var clause in clauses.Skip(1)) result.AppendLine().Append(continuationPrefix).Append(clause.Operator).Append(' ').Append(Expression(clause.Expression));
-        return result.Append(suffix).ToString();
+        if (clauses.Count == 0 || (clauses.Count < 3 && rendered.Length <= 100))
+            return prefix + Nested(syntax) + suffix;
+        var result = new StringBuilder(prefix).Append('(').Append(Operand(clauses[0].Expression));
+        foreach (var clause in clauses.Skip(1)) result.AppendLine().Append(continuationPrefix).Append(clause.Operator).Append(' ').Append(Operand(clause.Expression));
+        return result.Append(')').Append(suffix).ToString();
     }
 
     private static void CollectConditionClauses(ExpressionSyntax expression, string op, List<(string Operator, ExpressionSyntax Expression)> clauses)
