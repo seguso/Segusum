@@ -147,3 +147,35 @@ The original lexer and grammar are unchanged; this is not yet a replacement
 lexer. Compare counts, diagnostics, timings and allocations with 7d.
 The AST listener experiment is intentionally deferred until this independent
 change has been measured. No production integration.
+
+
+### Paired A/B measurement and token equivalence
+
+The 7d SLL/LL run passed 14/14 checks; four real files succeeded in SLL,
+three needed LL fallback. Warm corpus sum of medians was 138.9 ms legacy,
+259.7 ms ANTLR, including 145.5 ms lexing/adaptation. Allocations were
+30.8 MB and 64.4 MB respectively (calling-thread allocated bytes).
+147105 original tokens became 58002 normalized tokens, including
+synthetic line and raw-text tokens.
+
+Keep the existing lexer and all framing decisions. Materialize CommonToken
+objects only for tokens surviving framing; skip raw payload tokens by their
+existing DslTokenKind without classifying their text. The eager reference
+route still materializes every original token, using the same updated
+framer and token classification. Compare every normalized token's type,
+text, UTF-16 offsets, line, column and channel between these routes.
+This validates the allocation strategy, not an independent old parser or
+full AST equivalence. The production lexer, grammar and DSL syntax are
+unchanged.
+
+Run **DSL: ANTLR token optimization Litgir (tranche 7e)** after pull.
+The action uses the same SLL/LL mode as the latest baseline. Warm tests
+rotate legacy, deferred ANTLR and eager ANTLR, with identical correctness
+checks and no reuse of parse trees. Report separate lexer time and
+adaptation time (per-sample difference), total parse and allocations,
+including both eager and deferred results in the same worker. The existing
+hard deadline remains. The eager comparison shares the framer implementation
+and is not an exact reproduction of all 7d implementation details.
+No AST is built yet. A direct AST builder using listener/actions without
+retaining the full parse tree is a separate follow-up experiment; do not
+count recognition-only timing as AST production performance.

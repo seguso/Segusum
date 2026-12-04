@@ -23,39 +23,47 @@ internal static class LogicalTokenFramer
         or END or RET or FOR or NAMED_CUTSCENE or CALL or MAKES_NO_SENSE or PREVENT_ROOM_CHANGE
         or MARK_HAPPENED_ONCE or MARK_HAPPENED or FINISH_GAME or DO_NOT_ADVANCE_TIME or TEXT_INPUT;
 
-    public static List<IToken> Frame(DslSource source, IReadOnlyList<DslToken> input, CancellationToken ct, bool profile = true)
+    public static List<IToken> Frame(DslSource source, IReadOnlyList<DslToken> input,
+        IReadOnlyList<IToken>? eager, CancellationToken ct, bool profile = true)
     {
         var result = new List<IToken>(Math.Min(input.Count, Math.Max(16, input.Count / 2)));
         var logical = new List<IToken>();
         int parens = 0, brackets = 0;
         bool namedHeader = false;
         int rawCount = 0;
-        DslToken? pendingBreak = null;
+        int pendingBreak = -1;
 
-        void Append(DslToken token, int type)
+        int TypeAt(int index) => eager != null ? eager[index].Type : AntlrFrontend.TokenType(input[index]);
+        IToken MaterializeAt(int index, int type) => eager != null ? eager[index] : AntlrFrontend.Materialize(input[index], type);
+
+        void Append(int index, int type)
         {
+            var token = MaterializeAt(index, type);
             if (logical.Count == 0) namedHeader = type == NAMED_CUTSCENE;
             if (type == LPAREN) parens++;
             if (type == RPAREN) parens--;
             if (type == LBRACKET) brackets++;
             if (type == RBRACKET) brackets--;
             if (type == COLON && parens == 0 && brackets == 0) namedHeader = false;
-            logical.Add(AntlrFrontend.Adapt(token, type));
+            logical.Add(token);
         }
 
-        void Flush(DslToken boundary)
+        void Flush(int boundaryIndex)
         {
             if (logical.Count == 0) return;
+            var boundary = input[boundaryIndex];
+            var span = boundary.Span;
             result.AddRange(logical);
             result.Add(new CommonToken(NL, "\n")
             {
-                StartIndex = boundary.Span.Start, StopIndex = boundary.Kind == DslTokenKind.NewLine ? boundary.Span.Start + boundary.Span.Length - 1 : boundary.Span.Start - 1,
-                Line = boundary.Span.Line, Column = boundary.Span.Column - 1
+                StartIndex = span.Start,
+                StopIndex = boundary.Kind == DslTokenKind.NewLine ? span.Start + span.Length - 1 : span.Start - 1,
+                Line = span.Line, Column = span.Column - 1
             });
             logical.Clear();
             parens = brackets = 0;
             namedHeader = false;
-            pendingBreak = null;
+            pendingBreak = -1;
         }
 
         // Raw statements own their entire physical line, including embedded
@@ -77,12 +85,11 @@ internal static class LogicalTokenFramer
         for (int i = 0; i < input.Count;)
         {
             ct.ThrowIfCancellationRequested();
-            var token = input[i];
-            int type = AntlrFrontend.TokenType(token);
+            int type = TypeAt(i);
             if (type == TokenConstants.EOF)
             {
-                Flush(pendingBreak ?? token);
-                result.Add(AntlrFrontend.Adapt(token, type));
+                Flush(pendingBreak >= 0 ? pendingBreak : i);
+                result.Add(MaterializeAt(i, type));
                 break;
             }
             if (type == NL)
@@ -90,12 +97,12 @@ internal static class LogicalTokenFramer
                 // Leave the decision until the next real token. This
                 // collapses blank/comment-only lines and supports operators
                 // at the start of a continuation line.
-                if (logical.Count > 0) pendingBreak ??= token;
+                if (logical.Count > 0 && pendingBreak < 0) pendingBreak = i;
                 i++;
                 continue;
             }
 
-            if (pendingBreak != null)
+            if (pendingBreak >= 0)
             {
                 bool continuation = parens > 0 || brackets > 0 || namedHeader ||
                     IsBinary(type) || (logical.Count > 0 &&
@@ -104,13 +111,13 @@ internal static class LogicalTokenFramer
                 // following operator / open delimiter unambiguously extends
                 // a completed type-bearing declaration. A header colon
                 // always ends a line-oriented block header.
-                if (!continuation) Flush(pendingBreak.Value);
-                pendingBreak = null;
+                if (!continuation) Flush(pendingBreak);
+                pendingBreak = -1;
             }
 
             if (type == SEMI && parens <= 0 && brackets <= 0 && !namedHeader)
             {
-                Flush(token);
+                Flush(i);
                 i++;
                 continue;
             }
@@ -126,25 +133,32 @@ internal static class LogicalTokenFramer
                 int marker = RawMarker(i, type);
                 if (marker >= 0)
                 {
-                    for (; i <= marker; i++) Append(input[i], AntlrFrontend.TokenType(input[i]));
-                    int start = input[marker].Span.Start + input[marker].Span.Length;
+                    for (; i <= marker; i++) Append(i, TypeAt(i));
+                    var markerSpan = input[marker].Span;
+                    int start = markerSpan.Start + markerSpan.Length;
                     int end = source.Text.IndexOf('\n', start);
                     if (end < 0) end = source.Text.Length;
-                    var markerToken = input[marker];
                     logical.Add(new CommonToken(RAW_TEXT, source.Text.Substring(start, end - start))
                     {
-                        StartIndex = start, StopIndex = end - 1, Line = markerToken.Span.Line,
-                        Column = markerToken.Span.Column - 1 + markerToken.Span.Length
+                        StartIndex = start, StopIndex = end - 1, Line = markerSpan.Line,
+                        Column = markerSpan.Column - 1 + markerSpan.Length
                     });
                     rawCount++;
-                    while (input[i].Kind is not (DslTokenKind.NewLine or DslTokenKind.EndOfFile)) i++;
-                    Flush(input[i]);
+                    // Raw payload tokens need neither keyword lookup nor
+                    // CommonToken allocation. The legacy lexer still owns
+                    // physical line/string/comment boundaries.
+                    while (input[i].Kind is not (DslTokenKind.NewLine or DslTokenKind.EndOfFile))
+                    {
+                        if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
+                        i++;
+                    }
+                    Flush(i);
                     if (input[i].Kind == DslTokenKind.NewLine) i++;
                     continue;
                 }
             }
 
-            Append(token, type);
+            Append(i, type);
             i++;
         }
         if (profile) Console.Error.WriteLine($"antlrFrame originalTokens={input.Count} normalizedTokens={result.Count} rawPayloads={rawCount}");

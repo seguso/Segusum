@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: ANTLR token optimization Litgir (tranche 7e)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore -- --mode sll-ll",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: ANTLR warm benchmark Litgir (tranche 7d)",
             "type": "node-terminal",
             "request": "launch",

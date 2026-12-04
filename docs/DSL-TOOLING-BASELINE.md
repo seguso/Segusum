@@ -188,3 +188,16 @@ each repeated result. Report medians and thread allocations and only
 aggregate valid complete corpus runs. Existing parser and source syntax
 are unchanged. ANTLR still has no AST builder; final apples-to-apples
 performance and semantic equivalence remain to be established.
+
+### Tranche 7e: defer CommonToken allocation
+
+7d SLL/LL completed 14/14 checks (4/7 real files SLL, 3/7 fallback).
+Warm sums: legacy 138.9 ms, ANTLR 259.7 ms, lexer/adaptation 145.5 ms.
+The user accepts a small measured performance cost if maintainability,
+language extension and error recovery demonstrably improve. Optimize
+framing before allocating discarded ANTLR tokens. Keep shared legacy
+lexer and grammar, compare complete framed token sequences with eager
+materialization and benchmark both strategies in the same warmed worker,
+including allocation and separated lexer/adaptation costs. No production
+changes. Direct AST construction without retaining a full parse tree is
+the next separate experiment, still subject to full AST equivalence.

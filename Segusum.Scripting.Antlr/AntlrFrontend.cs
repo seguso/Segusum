@@ -103,40 +103,26 @@ public static class AntlrFrontend
         ["?"] = SegGrammarParser.QUESTION,
     };
 
-    internal static int TokenType(DslToken token) => token.Kind switch
-            {
-                DslTokenKind.EndOfFile => TokenConstants.EOF,
-                DslTokenKind.String => SegGrammarParser.STRING,
-                DslTokenKind.Number => SegGrammarParser.NUMBER,
-                _ => Vocabulary.TryGetValue(token.Text, out int type) ? type :
-                    token.Kind == DslTokenKind.Identifier ? SegGrammarParser.ID : SegGrammarParser.OTHER
-            };
-
-    internal static CommonToken Adapt(DslToken token, int kind) => new CommonToken(kind, token.Text)
-    {
-        StartIndex = token.Span.Start,
-        StopIndex = token.Span.Start + token.Span.Length - 1,
-        Line = token.Span.Line,
-        Column = token.Span.Column - 1
-    };
-
     public sealed record SyntaxIssue(int Line, int Column, int Offset, string Token, string Message);
     public sealed record ParseResult(SegGrammarParser.DocumentContext Tree,
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
         int TokenCount, int OriginalTokenCount, int RawPayloadCount, string PredictionMode, double LexAndAdaptMs,
+        double LexerMs,
         IReadOnlyList<AttemptMetrics> Attempts);
 
     public sealed record DecisionMetrics(int Decision, string Rule, int Calls, double TotalMs, double MaxMs);
     public sealed record AttemptMetrics(string Mode, double ElapsedMs, string Outcome, IReadOnlyList<DecisionMetrics> HotDecisions);
 
     public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default,
-        TimeSpan? attemptBudget = null, bool llOnly = false, bool profile = true)
+        TimeSpan? attemptBudget = null, bool llOnly = false, bool profile = true,
+        bool eagerTokens = false)
     {
         var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
         var tokens = DslLexer.Lex(source, lexerDiagnostics, cancellationToken);
+        double lexerMs = lexTimer.Elapsed.TotalMilliseconds;
         int originalTokenCount = tokens.Count;
-        var adapted = LogicalTokenFramer.Frame(source, tokens, cancellationToken, profile);
+        var adapted = PrepareTokens(source, tokens, cancellationToken, eagerTokens, profile);
         int rawPayloadCount = adapted.Count(t => t.Type == SegGrammarParser.RAW_TEXT);
         lexTimer.Stop();
         var budget = attemptBudget ?? TimeSpan.FromSeconds(8);
@@ -201,14 +187,78 @@ public static class AntlrFrontend
             var first = TryParse(true);
             if (first.Tree != null && first.Diagnostics.Count == 0)
                 return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-                    "SLL", lexTimer.Elapsed.TotalMilliseconds, attempts);
+                    "SLL", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts);
         }
         // A syntax bail in SLL is not itself a grammar rejection. Retry
         // from the beginning with a fresh parser and full LL prediction.
         // A timeout is different: do not run the same expensive input twice.
         var second = TryParse(false);
         return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, attempts);
+            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts);
+    }
+
+    internal static int TokenType(DslToken token) => token.Kind switch
+    {
+        DslTokenKind.EndOfFile => TokenConstants.EOF,
+        DslTokenKind.String => SegGrammarParser.STRING,
+        DslTokenKind.Number => SegGrammarParser.NUMBER,
+        DslTokenKind.NewLine => SegGrammarParser.NL,
+        DslTokenKind.Semicolon => SegGrammarParser.SEMI,
+        DslTokenKind.Colon => SegGrammarParser.COLON,
+        DslTokenKind.Comma => SegGrammarParser.COMMA,
+        DslTokenKind.LParen => SegGrammarParser.LPAREN,
+        DslTokenKind.RParen => SegGrammarParser.RPAREN,
+        DslTokenKind.LBracket => SegGrammarParser.LBRACKET,
+        DslTokenKind.RBracket => SegGrammarParser.RBRACKET,
+        _ => Vocabulary.TryGetValue(token.Text, out int type) ? type :
+            token.Kind == DslTokenKind.Identifier ? SegGrammarParser.ID : SegGrammarParser.OTHER
+    };
+
+    internal static IToken Materialize(DslToken token, int type) => new CommonToken(type, token.Text)
+    {
+        StartIndex = token.Span.Start,
+        StopIndex = token.Span.Start + token.Span.Length - 1,
+        Line = token.Span.Line,
+        Column = token.Span.Column - 1
+    };
+
+    private static List<IToken> PrepareTokens(DslSource source, IReadOnlyList<DslToken> tokens,
+        CancellationToken ct, bool eager, bool profile)
+    {
+        // The eager route is an A/B control: allocate the entire original
+        // ANTLR token list before framing, just like tranche 7d.
+        List<IToken>? materialized = null;
+        if (eager)
+        {
+            materialized = new List<IToken>(tokens.Count);
+            foreach (var token in tokens)
+            {
+                ct.ThrowIfCancellationRequested();
+                materialized.Add(Materialize(token, TokenType(token)));
+            }
+        }
+        return LogicalTokenFramer.Frame(source, tokens, materialized, ct, profile);
+    }
+
+    // Test the actual parser input, not just the number of declarations.
+    // The control uses the same framing decisions but eager materialization.
+    internal static int VerifyFramedTokens(DslSource source)
+    {
+        var tokens = DslLexer.Lex(source, new List<DslDiagnostic>());
+        var eager = PrepareTokens(source, tokens, CancellationToken.None, true, false);
+        var deferred = PrepareTokens(source, tokens, CancellationToken.None, false, false);
+        if (eager.Count != deferred.Count)
+            throw new InvalidOperationException("Framed token count mismatch: " + source.Path);
+        for (int i = 0; i < eager.Count; i++)
+        {
+            var a = eager[i];
+            var b = deferred[i];
+            if (a.Type != b.Type || a.Text != b.Text || a.StartIndex != b.StartIndex ||
+                a.StopIndex != b.StopIndex || a.Line != b.Line || a.Column != b.Column ||
+                a.Channel != b.Channel)
+                throw new InvalidOperationException($"Framed token mismatch at index {i}: {source.Path}");
+        }
+        return deferred.Count;
     }
 
     private sealed class CheckedTokenStream(ITokenSource source, CancellationToken ct) : CommonTokenStream(source)
