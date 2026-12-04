@@ -71,7 +71,7 @@ commonStatement
     | statementName genericTail NL
     ;
 ifStatement : IF argumentValue COLON NL body (ELIF argumentValue COLON NL body)* (ELSE COLON NL body)? END NL ;
-namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue | simpleAtom)* COLON NL body END NL ;
+namedCutscene : NAMED_CUTSCENE word argumentValue+ COLON NL body END NL ;
 genericTail
     : COLON RAW_TEXT (INSTA COLON argumentValue)?
     | INC

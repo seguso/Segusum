@@ -75,6 +75,7 @@ internal static class ExplicitCallMigration
         var plans = new List<Plan>();
         var failures = new List<string>();
         string? backup = null;
+        string? preview = null;
         bool written = false;
         int sourceCount = 0;
         try
@@ -107,6 +108,8 @@ internal static class ExplicitCallMigration
                 .SelectMany(t => t.GetAttributes().Where(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, worldAttribute))
                     .Select(a => (Type: t, Id: a.ConstructorArguments.FirstOrDefault().Value as string)))
                 .ToArray();
+            preview = Path.Combine(Path.GetTempPath(), "segusum-explicit-call-preview-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(preview);
             foreach (var group in files.GroupBy(f => f.Document.WorldId))
             {
                 var world = worlds.Where(w => w.Id == group.Key).Select(w => w.Type).Single();
@@ -123,7 +126,10 @@ internal static class ExplicitCallMigration
                     {
                         var text = editor.Rewrite(file.Document);
                         // Preserve the proposed text for review/diagnostics
-                        // even if validation fails, but never write .seg yet.
+                        // even if validation fails, but never write author .seg yet.
+                        var previewFile = Path.Combine(preview, Path.GetRelativePath(root, file.Path));
+                        Directory.CreateDirectory(Path.GetDirectoryName(previewFile)!);
+                        File.WriteAllText(previewFile, text, new UTF8Encoding(file.Bom));
                         var actual = ParseExplicit(new DslSource(file.Path, text));
                         var expected = editor.Calls.OrderBy(x => x, StringComparer.Ordinal).ToArray();
                         if (!expected.SequenceEqual(actual))
@@ -194,7 +200,7 @@ internal static class ExplicitCallMigration
         var report = new
         {
             phase = "tranche-8f4-one-time-explicit-call-migration", root, projectPath,
-            passed = written && failures.Count == 0, written, backup, sourceCount,
+            passed = written && failures.Count == 0, written, backup, preview, sourceCount,
             validatedFiles = plans.Count,
             changedFiles = plans.Count(p => p.Text != p.File.Source.Text),
             namedParameters = plans.Sum(p => p.NamedParameters),
@@ -209,6 +215,7 @@ internal static class ExplicitCallMigration
             new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
         Console.WriteLine("Migration report: " + reportPath);
         if (backup != null) Console.WriteLine("Original source backup: " + backup);
+        if (preview != null) Console.WriteLine("Proposed source preview: " + preview);
         return written && failures.Count == 0 ? 0 : 1;
     }
 
@@ -326,7 +333,6 @@ internal static class ExplicitCallMigration
                     // In the new language (name) is a call, not redundant
                     // grouping. Only remove existing grouping of a plain
                     // identifier/member value; retain comments and whitespace.
-                    var inner = Bounds(p.Expression);
                     bool plain = (p.Expression is IdentifierExpression or MemberAccessExpression) && !Implicit(p.Expression);
                     Child(p.Expression, Context.Delimited);
                     string original = Replace(r, children);
@@ -441,6 +447,7 @@ internal static class ExplicitCallMigration
                 case NarStatement or NarRoomStatement or NarImgStatement:
                     return; // raw narrative and simple image metadata
                 case NamedCutsceneStatement n:
+                    EditExpression(n.Title, Context.Argument);
                     foreach (var arg in n.Arguments) EditExpression(arg, Context.Argument);
                     Walk(n.Body); return;
                 case ITuple tuple:
