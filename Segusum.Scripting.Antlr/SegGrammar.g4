@@ -1,170 +1,148 @@
 grammar SegGrammar;
 
-// Tranche 7: grammar prototype. The compatibility token adapter supplies
-// UTF-16 offsets and the exact existing lexer contract; the generated lexer
-// is not used by the smoke runner. Contextual keywords remain legal names.
-
+// Experimental 7c: deterministic framing before ANTLR. The adapter emits
+// a single NL per logical statement boundary, merges continued expressions,
+// and collapses narrative payloads to RAW_TEXT. Original UTF-16 offsets stay
+// attached to the tokens. No changes to production lexer/parser or author files.
 @parser::members {
-    private bool IsWord(int type) {
-        return type == ID || (type >= WORLD && type <= WAS_SEEN_AT_LEAST_ONCE);
-    }
-
-    private bool ArgumentStart(bool selectBoundary) {
-        int type = TokenStream.LA(1);
-        if (type == NUMBER || type == STRING || type == LPAREN || type == LBRACKET) return true;
-        if (!IsWord(type)) return false;
-        return type != AND && type != OR && type != IF && type != THEN &&
-            type != ELSE && type != ELIF && type != END && type != WHEN &&
-            type != WITH && type != FOR && type != HERE &&
-            (!selectBoundary || type != SELECT);
-    }
-
     private bool NamedArgumentStart() {
-        int next = TokenStream.LA(3);
-        return IsWord(TokenStream.LA(1)) && TokenStream.LA(2) == COLON &&
-            next != NL && next != TokenConstants.EOF;
-    }
-
-    private bool GenericStatementStart() {
-        switch (TokenStream.LA(1)) {
-            case END: case ELIF: case ELSE:
-            case IF: case RET: case VAR: case FOR: case NEXT: case ADD:
-            case NAR: case NAR_ROOM: case NAR_IMG: case CALL:
-            case MAKES_NO_SENSE: case PREVENT_ROOM_CHANGE:
-            case MARK_HAPPENED_ONCE: case MARK_HAPPENED: case FINISH_GAME:
-            case DO_NOT_ADVANCE_TIME: case NAMED_CUTSCENE: case TEXT_INPUT:
-                return false;
-            default: return IsWord(TokenStream.LA(1));
-        }
-    }
-
-    private bool HandlerStatementStart() {
         int type = TokenStream.LA(1);
-        return type != PHRASE && type != EXP && type != POSSIBLE_WHEN;
+        return (type == ID || (type >= WORLD && type <= WAS_SEEN_AT_LEAST_ONCE))
+            && TokenStream.LA(2) == COLON;
     }
-
-    private bool CycleStatementStart() { return TokenStream.LA(1) != WHEN; }
+    private bool NotSelectBoundary(bool selectBoundary) {
+        return !selectBoundary || TokenStream.LA(1) != SELECT;
+    }
 }
 
-// The entry point consumes the complete document, not a prefix.
-document : separators WORLD word separators (declaration separators)* EOF ;
+// One owner per line boundary. A body's FIRST set cannot include its END,
+// ELIF or ELSE. The grammar contains no competing nullable separator rules.
+document : NL? WORLD word NL declaration* EOF ;
 declaration
-    : stateDeclaration
+    : STATE word COLON word ASSIGN expression[true, false] NL
     | functionDeclaration
     | handlerDeclaration
     | eventDeclaration
-    | cycleDeclaration
+    | VAR word ASSIGN NEW_CYCLE NL
     | topLevelAdd
-    | NEXT expression[true, false]
+    | NEXT expression[true, false] NL
     ;
-stateDeclaration : STATE word COLON word ASSIGN expression[true, false] ;
-functionDeclaration : DEF word (parameter COMMA?)* (RET typeName)? COLON body END ;
-parameter : {TokenStream.LA(1) != RET}? word COLON typeName ;
+functionDeclaration : DEF word (parameter COMMA?)* (RET typeName)? COLON NL body END NL ;
+parameter : parameterName COLON typeName ;
 typeName : word (LT typeName (COMMA typeName)* GT)? (LBRACKET RBRACKET)* QUESTION? ;
-handlerDeclaration : handlerHeader COLON separators (handlerItem separators)* END ;
+handlerDeclaration : handlerHeader COLON NL handlerItem* END NL ;
 handlerHeader
     : COMBINE word WITH word
     | USE word (FOR word | HERE)
     | (PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED) word
     ;
 handlerItem
-    : PHRASE expression[true, false]
-    | EXP expression[true, false]
-    | POSSIBLE_WHEN expression[true, false]
-    | {HandlerStatementStart()}? statement
+    : PHRASE expression[true, false] NL
+    | EXP expression[true, false] NL
+    | POSSIBLE_WHEN expression[true, false] NL
+    | WHEN genericTail NL
+    | commonStatement
+    | nestedAddChain
     ;
-eventDeclaration : (BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME) COLON body END ;
-cycleDeclaration : VAR word ASSIGN NEW_CYCLE ;
-cycleHeader : ADD word word IMPORTANT? (ONCE | FOREVER)? ;
-topLevelAdd : cycleHeader separators (topLevelCycleItem separators)* END ;
-topLevelCycleItem : WHEN expression[true, false] | {CycleStatementStart()}? statement ;
-// Nested add chains can omit END before the next sibling ADD. Only the
-// last element of such a chain consumes END, as in the handwritten parser.
-nestedAdd : cycleHeader separators (nestedCycleItem separators)* (END | {TokenStream.LA(1) == ADD}?) ;
-nestedCycleItem : WHEN expression[true, false] | {CycleStatementStart()}? nonAddStatement ;
-body : separators (statement separators)* ;
-statement : nestedAdd | nonAddStatement ;
-nonAddStatement
+eventDeclaration : (BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME) COLON NL body END NL ;
+cycleHeader : ADD word word IMPORTANT? (ONCE | FOREVER)? NL ;
+topLevelAdd : cycleHeader topLevelCycleItem* END NL ;
+topLevelCycleItem
+    : WHEN expression[true, false] NL
+    | clauseGenericStatement
+    | commonStatement
+    | nestedAddChain
+    ;
+// The entire implicit sibling chain owns exactly one final END.
+// Explicitly ended sibling adds are separate chains.
+nestedAddChain : nestedAddElement+ END NL ;
+nestedAddElement : cycleHeader nestedCycleItem* ;
+nestedCycleItem
+    : WHEN expression[true, false] NL
+    | clauseGenericStatement
+    | commonStatement
+    ;
+body : statement* ;
+statement : commonStatement | nestedAddChain | clauseGenericStatement | WHEN genericTail NL ;
+clauseGenericStatement : (PHRASE | EXP | POSSIBLE_WHEN) genericTail NL ;
+commonStatement
     : ifStatement
-    | RET ({TokenStream.LA(1) != NL && TokenStream.LA(1) != SEMI && TokenStream.LA(1) != TokenConstants.EOF}? expression[true, false])?
-    | VAR word (COLON typeName)? ASSIGN expression[true, false]
-    | FOR word IN expression[true, false] COLON body END
-    | NEXT expression[true, false]
-    | (MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | FINISH_GAME | DO_NOT_ADVANCE_TIME)
-    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) expression[true, false]
+    | RET expression[true, false]? NL
+    | VAR word (COLON typeName)? ASSIGN expression[true, false] NL
+    | FOR word IN expression[true, false] COLON NL body END NL
+    | NEXT expression[true, false] NL
+    | (MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | FINISH_GAME | DO_NOT_ADVANCE_TIME) NL
+    | (MARK_HAPPENED_ONCE | MARK_HAPPENED | TEXT_INPUT) expression[true, false] NL
     | namedCutscene
-    | (NAR | NAR_ROOM) COLON? rawLine
-    | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON rawLine
-    | {GenericStatementStart()}? genericStatement
+    | (NAR | NAR_ROOM) COLON? RAW_TEXT NL
+    | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON RAW_TEXT NL
+    | statementName genericTail NL
     ;
-ifStatement : IF expression[true, false] COLON body (ELIF expression[true, false] COLON body)* (ELSE COLON body)? END ;
-namedCutscene : NAMED_CUTSCENE word NL* simpleAtom (NL* (listValue[false] | simpleAtom))* NL* COLON body END ;
-genericStatement
-    : word (COLON rawLine
-           | INC
-           | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression[true, false]
-           | DOT word (ASSIGN expression[true, false] | arguments[false])
-           | arguments[false])
+ifStatement : IF expression[true, false] COLON NL body (ELIF expression[true, false] COLON NL body)* (ELSE COLON NL body)? END NL ;
+namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue[false] | simpleAtom)* COLON NL body END NL ;
+genericTail
+    : COLON RAW_TEXT
+    | INC
+    | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression[true, false]
+    | DOT word (ASSIGN expression[true, false] | arguments[false])
+    | arguments[false]
     ;
-// The text is sliced from the original source by the future AST builder,
-// not reconstructed from tokens (spaces, quotes and punctuation matter).
-// The dialogue insta: suffix is intentionally retained in this raw context.
-rawLine : (~NL)* (NL | {TokenStream.LA(1) == TokenConstants.EOF}?) ;
 simpleAtom : STRING | NUMBER | word ;
-separators : (NL | SEMI)* ;
 
-// Expression precedence mirrors the Pratt parser. A newline can continue
-// an expression only before a binary operator or when a prefix is required.
+// No optional newlines in expressions: the framing pass resolves line
+// continuations and whitespace inside list/parenthesis delimiters.
 expression[bool calls, bool selectBoundary] : orExpr[$calls, $selectBoundary] ;
-orExpr[bool calls, bool selectBoundary]
-    : andExpr[$calls, $selectBoundary] (NL* OR andExpr[$calls, $selectBoundary])*
-    ;
-andExpr[bool calls, bool selectBoundary]
-    : notExpr[$calls, $selectBoundary] (NL* AND notExpr[$calls, $selectBoundary])*
-    ;
-// The old parser also accepts NOT as a binary precedence-3 token.
-// Preserve recognition; semantic equivalence is checked in tranche 8/9.
-notExpr[bool calls, bool selectBoundary]
-    : comparison[$calls, $selectBoundary] (NL* NOT comparison[$calls, $selectBoundary])*
-    ;
-comparison[bool calls, bool selectBoundary]
-    : additive[$calls, $selectBoundary] (NL* (EQ | NE | GT | GE | LT | LE) additive[$calls, $selectBoundary])*
-    ;
-additive[bool calls, bool selectBoundary]
-    : multiplicative[$calls, $selectBoundary] (NL* (PLUS | MINUS) multiplicative[$calls, $selectBoundary])*
-    ;
-multiplicative[bool calls, bool selectBoundary]
-    : prefix[$calls, $selectBoundary] (NL* (STAR | SLASH | PERCENT) prefix[$calls, $selectBoundary])*
-    ;
+orExpr[bool calls, bool selectBoundary] : andExpr[$calls, $selectBoundary] (OR andExpr[$calls, $selectBoundary])* ;
+andExpr[bool calls, bool selectBoundary] : notExpr[$calls, $selectBoundary] (AND notExpr[$calls, $selectBoundary])* ;
+notExpr[bool calls, bool selectBoundary] : comparison[$calls, $selectBoundary] (NOT comparison[$calls, $selectBoundary])* ;
+comparison[bool calls, bool selectBoundary] : additive[$calls, $selectBoundary] ((EQ | NE | GT | GE | LT | LE) additive[$calls, $selectBoundary])* ;
+additive[bool calls, bool selectBoundary] : multiplicative[$calls, $selectBoundary] ((PLUS | MINUS) multiplicative[$calls, $selectBoundary])* ;
+multiplicative[bool calls, bool selectBoundary] : prefix[$calls, $selectBoundary] ((STAR | SLASH | PERCENT) prefix[$calls, $selectBoundary])* ;
 prefix[bool calls, bool selectBoundary]
-    : NL* (NOT comparison[$calls, $selectBoundary]
-          | IF expression[$calls, $selectBoundary] THEN expression[$calls, $selectBoundary] ELSE expression[$calls, $selectBoundary]
-          | EXISTS LBRACKET separators FROM collection word separators WHERE expression[$calls, $selectBoundary] separators RBRACKET
-          | LPAREN expression[true, $selectBoundary] RPAREN memberSuffix[$calls, $selectBoundary]*
-          | listValue[$selectBoundary] memberSuffix[$calls, $selectBoundary]*
-          | (STRING | NUMBER | TRUE | FALSE | NULL | NEW_CYCLE)
-          | REF word
-          | THIS memberSuffix[$calls, $selectBoundary]*
-          | expressionName (NOT_SEEN_RECENTLY prefix[$calls, $selectBoundary]
-                           | WAS_SEEN_AT_LEAST_ONCE
-                           | memberSuffix[$calls, $selectBoundary]+
-                           | {$calls && ArgumentStart($selectBoundary)}? argument[$selectBoundary] arguments[$selectBoundary])?)
+    : NOT comparison[$calls, $selectBoundary]
+    | IF expression[$calls, $selectBoundary] THEN expression[$calls, $selectBoundary] ELSE expression[$calls, $selectBoundary]
+    | EXISTS LBRACKET FROM collection word WHERE expression[$calls, $selectBoundary] RBRACKET
+    | LPAREN expression[true, $selectBoundary] RPAREN memberSuffix[$calls, $selectBoundary]*
+    | listValue[$selectBoundary] memberSuffix[$calls, $selectBoundary]*
+    | (STRING | NUMBER | TRUE | FALSE | NULL | NEW_CYCLE)
+    | REF word
+    | THIS memberSuffix[$calls, $selectBoundary]*
+    | expressionName (NOT_SEEN_RECENTLY prefix[$calls, $selectBoundary]
+                     | WAS_SEEN_AT_LEAST_ONCE
+                     | memberSuffix[$calls, $selectBoundary]+
+                     | {$calls}? nonemptyArguments[$selectBoundary])?
     ;
-memberSuffix[bool calls, bool selectBoundary] : DOT word ({$calls && ArgumentStart($selectBoundary)}? argument[$selectBoundary] arguments[$selectBoundary])? ;
-arguments[bool selectBoundary] : ({ArgumentStart($selectBoundary)}? argument[$selectBoundary])* ;
+memberSuffix[bool calls, bool selectBoundary] : DOT word ({$calls}? nonemptyArguments[$selectBoundary])? ;
+arguments[bool selectBoundary] : nonemptyArguments[$selectBoundary]? ;
+nonemptyArguments[bool selectBoundary] : argument[$selectBoundary]+ ;
+// Positional arguments cannot start with a block/boolean separator. NOT
+// remains a valid prefix argument, as in the old parser. SELECT is a
+// boundary only within list comprehensions.
 argument[bool selectBoundary]
-    : {NamedArgumentStart()}? word COLON expression[false, $selectBoundary]
-    | {!NamedArgumentStart()}? prefix[false, $selectBoundary]
+    : {NotSelectBoundary($selectBoundary) && NamedArgumentStart()}? argumentName COLON expression[false, $selectBoundary]
+    | {NotSelectBoundary($selectBoundary) && !NamedArgumentStart()}? argumentAtom[$selectBoundary]
+    ;
+argumentAtom[bool selectBoundary]
+    : NOT comparison[false, $selectBoundary]
+    | EXISTS LBRACKET FROM collection word WHERE expression[false, $selectBoundary] RBRACKET
+    | LPAREN expression[true, $selectBoundary] RPAREN memberSuffix[false, $selectBoundary]*
+    | listValue[$selectBoundary] memberSuffix[false, $selectBoundary]*
+    | (STRING | NUMBER | TRUE | FALSE | NULL | NEW_CYCLE)
+    | REF word
+    | THIS memberSuffix[false, $selectBoundary]*
+    | expressionName (NOT_SEEN_RECENTLY prefix[false, $selectBoundary] | WAS_SEEN_AT_LEAST_ONCE | memberSuffix[false, $selectBoundary]+)?
     ;
 listValue[bool selectBoundary]
-    : LBRACKET separators (FROM collection word separators WHERE expression[true, true] separators SELECT expression[true, true] separators
-                         | (expression[true, $selectBoundary] separators (COMMA separators (expression[true, $selectBoundary] separators)? )*)?)
-      RBRACKET
+    : LBRACKET (FROM collection word WHERE expression[true, true] SELECT expression[true, true]
+               | (expression[true, $selectBoundary] (COMMA expression[true, $selectBoundary])* COMMA?)?) RBRACKET
     ;
 collection : simpleAtom (DOT word)* ;
 
 word : ID | WORLD | STATE | DEF | RET | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
-expressionName : ID | WORLD | STATE | DEF | RET | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | FROM | WHERE | SELECT | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
+parameterName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | FOR | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | WHEN | END | IF | ELIF | ELSE | THEN | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
+statementName : ID | WORLD | STATE | DEF | COMBINE | WITH | USE | HERE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | NEW_CYCLE | IMPORTANT | ONCE | FOREVER | THEN | IN | SIZE | SHOW_IN_TEXT | AND | OR | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
+expressionName : ID | WORLD | STATE | DEF | RET | COMBINE | USE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | FROM | WHERE | SELECT ;
+argumentName : ID | WORLD | STATE | DEF | RET | COMBINE | USE | PICKUP | TALK_HERE | CANCEL_TEXT_INPUT | SUBMIT_TEXT_INPUT | ROOM_CHANGED | BEFORE_ROOM_CHANGE | AFTER_ACTION_EXECUTED | BEFORE_ACTION_EXECUTED | START_GAME | ADD | VAR | NEW_CYCLE | NEXT | PHRASE | EXP | POSSIBLE_WHEN | IMPORTANT | ONCE | FOREVER | IN | NAR | NAR_ROOM | NAR_IMG | SIZE | SHOW_IN_TEXT | CALL | MAKES_NO_SENSE | PREVENT_ROOM_CHANGE | MARK_HAPPENED_ONCE | MARK_HAPPENED | FINISH_GAME | DO_NOT_ADVANCE_TIME | NAMED_CUTSCENE | TEXT_INPUT | NOT | EXISTS | FROM | WHERE | SELECT | TRUE | FALSE | NULL | REF | THIS | NOT_SEEN_RECENTLY | WAS_SEEN_AT_LEAST_ONCE ;
 
 // Token names are also the contract for the compatibility adapter.
 WORLD : 'world' ;
@@ -261,4 +239,6 @@ ID : [\p{L}_] [\p{L}\p{Nd}_-]* ;
 WS : [ \t\r]+ -> skip ;
 LINE_COMMENT : ('#' | '//') ~[\n]* -> skip ;
 BLOCK_COMMENT : '/*' .*? '*/' -> skip ;
+// Synthetic token emitted only by the compatibility adapter.
+RAW_TEXT : '\u0001' ;
 OTHER : . ;

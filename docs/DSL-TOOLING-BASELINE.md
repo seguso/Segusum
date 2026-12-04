@@ -151,3 +151,24 @@ before further grammar changes; if SLL still exhibits pathological costs,
 prefer a structural redesign or retain the handwritten parser over repeated
 local predicate patches. Adoption is conditional on measured performance,
 correctness, recovery and maintainability.
+
+### Tranche 7c: deterministic logical token framing
+
+7b results: 6/11 total (4 fixtures, 2/7 real files). ActionHandlers:
+rawLine 14.6 s, separators 2.6 s, nonAddStatement 1.8 s,
+handlerDeclaration 1.6 s, timeout at 20.9 s. WorldFunctions stalled in
+separators immediately after the world directive. This points to
+structural ambiguity rather than primarily expression parsing.
+
+Replace the experimental grammar with a normalized line-oriented
+token stream, single-owner explicit line boundaries, disjoint block
+termination, opaque raw payloads and explicit grammar structure for
+implicit sibling add chains. Use the existing lexer, not the existing
+parser, to produce the experimental input. The original source and
+UTF-16 token positions remain available. Add statement-count comparisons
+and two fixtures; retain bounded workers and decision profiling. No
+production syntax or parser changes. The prototype intentionally does not
+claim compatibility for every legacy same-line or contextual-keyword case.
+Evaluate corpus correctness and elapsed times before deciding whether
+further ANTLR migration is worthwhile. If not, retain the existing parser
+and improve its recovery and editor diagnostics.

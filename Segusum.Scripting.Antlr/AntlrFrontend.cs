@@ -106,7 +106,7 @@ public static class AntlrFrontend
     public sealed record SyntaxIssue(int Line, int Column, int Offset, string Token, string Message);
     public sealed record ParseResult(SegGrammarParser.DocumentContext Tree,
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
-        int TokenCount, string PredictionMode, double LexAndAdaptMs,
+        int TokenCount, int OriginalTokenCount, int RawPayloadCount, string PredictionMode, double LexAndAdaptMs,
         IReadOnlyList<AttemptMetrics> Attempts);
 
     public sealed record DecisionMetrics(int Decision, string Rule, int Calls, double TotalMs, double MaxMs);
@@ -138,6 +138,9 @@ public static class AntlrFrontend
                 Column = token.Span.Column - 1
             });
         }
+        int originalTokenCount = adapted.Count;
+        adapted = LogicalTokenFramer.Frame(source, adapted, cancellationToken);
+        int rawPayloadCount = adapted.Count(t => t.Type == SegGrammarParser.RAW_TEXT);
         lexTimer.Stop();
         var budget = attemptBudget ?? TimeSpan.FromSeconds(8);
         var attempts = new List<AttemptMetrics>();
@@ -191,14 +194,14 @@ public static class AntlrFrontend
         {
             var first = TryParse(true);
             if (first.Tree != null && first.Diagnostics.Count == 0)
-                return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count,
+                return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
                     "SLL", lexTimer.Elapsed.TotalMilliseconds, attempts);
         }
         // A syntax bail in SLL is not itself a grammar rejection. Retry
         // from the beginning with a fresh parser and full LL prediction.
         // A timeout is different: do not run the same expensive input twice.
         var second = TryParse(false);
-        return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count,
+        return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
             llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, attempts);
     }
 

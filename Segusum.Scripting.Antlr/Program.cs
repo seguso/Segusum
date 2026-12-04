@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Antlr4.Runtime.Tree;
+using Segusum.Scripting.Antlr.Generated;
 using Segusum.Scripting.Antlr;
 using Segusum.Scripting.Core;
 
@@ -37,7 +39,10 @@ FileResult Check(string path, string text)
     legacyTimer.Stop();
     var legacyDeclarations = legacy.Document.Declarations.Select(d => d.Span.Start).ToArray();
     var result = new FileResult(path, text.Length, legacy.Document.WorldId, legacyDeclarations.Length,
-        legacyTimer.Elapsed.TotalMilliseconds, legacy.Diagnostics.ToArray());
+        legacyTimer.Elapsed.TotalMilliseconds, legacy.Diagnostics.ToArray())
+    {
+        LegacyStatements = CountLegacyStatements(legacy.Document)
+    };
     var antlrTimer = Stopwatch.StartNew();
     try
     {
@@ -49,6 +54,9 @@ FileResult Check(string path, string text)
         var starts = parsed.Tree.declaration().Select(d => d.Start.StartIndex).ToArray();
         result.AntlrMs = antlrTimer.Elapsed.TotalMilliseconds;
         result.TokenCount = parsed.TokenCount;
+        result.OriginalTokenCount = parsed.OriginalTokenCount;
+        result.RawPayloadCount = parsed.RawPayloadCount;
+        result.AntlrStatements = CountAntlrStatements(parsed.Tree);
         result.AntlrDeclarations = starts.Length;
         result.AntlrWorld = parsed.Tree.word()?.GetText();
         result.LexerDiagnostics = parsed.LexerDiagnostics.ToArray();
@@ -60,6 +68,7 @@ FileResult Check(string path, string text)
                 i < starts.Length ? starts[i] : null)).FirstOrDefault();
         result.Passed = legacy.Diagnostics.Count == 0 && parsed.LexerDiagnostics.Count == 0 &&
             parsed.SyntaxDiagnostics.Count == 0 && result.SameDeclarationOffsets &&
+            result.LegacyStatements == result.AntlrStatements &&
             string.Equals(result.AntlrWorld, legacy.Document.WorldId, StringComparison.Ordinal);
     }
     catch (Exception ex)
@@ -70,7 +79,7 @@ FileResult Check(string path, string text)
         Console.Error.WriteLine(result.Failure);
     }
     Console.WriteLine($"{(result.Passed ? "PASS" : "FAIL")} declarations={result.LegacyDeclarations}/{result.AntlrDeclarations} " +
-        $"legacy={result.LegacyMs:0.0}ms antlr={result.AntlrMs:0.0}ms errors={result.LegacyDiagnostics.Length}/{result.AntlrDiagnostics.Length}");
+        $"statements={result.LegacyStatements}/{result.AntlrStatements} legacy={result.LegacyMs:0.0}ms antlr={result.AntlrMs:0.0}ms errors={result.LegacyDiagnostics.Length}/{result.AntlrDiagnostics.Length}");
     foreach (var issue in result.AntlrDiagnostics.Take(8))
         Console.WriteLine($"  {issue.Line}:{issue.Column} {issue.Message}");
     return result;
@@ -104,7 +113,8 @@ FileResult CheckIsolated(string path, string content)
         return new FileResult(path, content.Length, baseline.Document.WorldId,
             baseline.Document.Declarations.Count, baselineTimer.Elapsed.TotalMilliseconds, baseline.Diagnostics.ToArray())
         {
-            Failure = failure, TimedOut = timedOut, AntlrMs = workerTimer.Elapsed.TotalMilliseconds
+            Failure = failure, TimedOut = timedOut, AntlrMs = workerTimer.Elapsed.TotalMilliseconds,
+            LegacyStatements = CountLegacyStatements(baseline.Document)
         };
     }
     try
@@ -203,6 +213,44 @@ try
                 nar-img "image.png" size Large show-in-text: Ecco l'immagine.
             end
             """,
+        ["logical-line-framing"] = """
+            world game
+
+            def example ret bool:
+                var a = true
+
+                // comment between continued condition lines
+                    and false
+                var b = [
+                    a,
+                    true
+                ]
+                if a
+                    or false:
+                    olivia: end; if, add (test): [raw text]!
+                else:
+                    nar: Another line with unmatched ( and semicolons;
+                end
+                ret a
+            end
+            """,
+        ["explicit-cycle-boundaries"] = """
+            world game
+            def example:
+                var cyc = new-cycle
+                add cyc a
+                    nar: Uno.
+                end
+                add cyc b
+                    when true
+                    nar: Due.
+                add cyc c
+                    nar: Tre.
+                end
+                next cyc
+                ret
+            end
+            """,
         ["query-and-types"] = """
             world game
             def example things: List<LogicObj> flag: bool ret bool:
@@ -236,16 +284,19 @@ catch (Exception ex)
     failures.Add(ex.ToString());
     Console.Error.WriteLine(ex);
 }
-var passed = files.Count > 4 && files.All(x => x.Passed) && failures.Count == 0;
+var passed = files.Any(x => !x.Path.StartsWith("<fixture:", StringComparison.Ordinal)) &&
+    files.All(x => x.Passed) && failures.Count == 0;
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-7-prediction-diagnostics", mode, budgetMs, hardLimitMs,
+    phase = "tranche-7c-logical-framing", mode, budgetMs, hardLimitMs,
     isolatedColdWorkers = true, totalMs = timer.Elapsed.TotalMilliseconds,
     files, failures, passed,
     summary = new { checkedFiles = files.Count, passedFiles = files.Count(x => x.Passed),
         failedFiles = files.Count(x => !x.Passed), legacyDeclarations = files.Sum(x => x.LegacyDeclarations),
-        antlrDeclarations = files.Sum(x => x.AntlrDeclarations), legacyMs = files.Sum(x => x.LegacyMs),
+        antlrDeclarations = files.Sum(x => x.AntlrDeclarations),
+        legacyStatements = files.Sum(x => x.LegacyStatements), antlrStatements = files.Sum(x => x.AntlrStatements),
+        legacyMs = files.Sum(x => x.LegacyMs),
         antlrMs = files.Sum(x => x.AntlrMs) }
 };
 File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions
@@ -256,6 +307,48 @@ File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerialize
 Console.WriteLine($"ANTLR grammar smoke: {(passed ? "PASS" : "FAIL")} ({files.Count(x => x.Passed)}/{files.Count})");
 Console.WriteLine("ANTLR grammar report: " + reportPath);
 return passed ? 0 : 1;
+
+static int CountLegacyStatements(DslDocument doc)
+{
+    static int Body(IReadOnlyList<DslStatement> statements) => statements.Sum(statement => 1 + (statement switch
+    {
+        IfStatement i => i.Branches.Sum(branch => Body(branch.Body)) + (i.ElseBody == null ? 0 : Body(i.ElseBody)),
+        ForStatement f => Body(f.Body),
+        AddCycleElementStatement a => Body(a.Body),
+        NamedCutsceneStatement n => Body(n.Body),
+        _ => 0
+    }));
+    return doc.Declarations.Sum(d => d switch
+    {
+        FunctionDeclaration f => Body(f.Body),
+        HandlerDeclaration h => Body(h.Body),
+        BeforeRoomChangeDeclaration b => Body(b.Body),
+        AfterActionExecutedDeclaration a => Body(a.Body),
+        BeforeActionExecutedDeclaration b => Body(b.Body),
+        StartGameDeclaration s => Body(s.Body),
+        CycleElementDeclaration c => Body(c.Body),
+        _ => 0
+    });
+}
+
+static int CountAntlrStatements(IParseTree tree)
+{
+    int count = 0;
+    var pending = new Stack<IParseTree>();
+    pending.Push(tree);
+    while (pending.Count != 0)
+    {
+        var node = pending.Pop();
+        if (node is SegGrammarParser.CommonStatementContext or
+            SegGrammarParser.NestedAddElementContext or SegGrammarParser.ClauseGenericStatementContext)
+            count++;
+        else if (node is SegGrammarParser.GenericTailContext && node.Parent is
+            (SegGrammarParser.StatementContext or SegGrammarParser.HandlerItemContext))
+            count++;
+        for (int i = 0; i < node.ChildCount; i++) pending.Push(node.GetChild(i));
+    }
+    return count;
+}
 
 static string? Git(string cwd)
 {
@@ -282,6 +375,10 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public int AntlrDeclarations { get; set; }
     public double AntlrMs { get; set; }
     public int TokenCount { get; set; }
+    public int OriginalTokenCount { get; set; }
+    public int RawPayloadCount { get; set; }
+    public int LegacyStatements { get; set; }
+    public int AntlrStatements { get; set; }
     public DslDiagnostic[] LexerDiagnostics { get; set; } = Array.Empty<DslDiagnostic>();
     public AntlrFrontend.SyntaxIssue[] AntlrDiagnostics { get; set; } = Array.Empty<AntlrFrontend.SyntaxIssue>();
     public bool SameDeclarationOffsets { get; set; }

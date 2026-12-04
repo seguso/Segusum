@@ -31,7 +31,7 @@ Alternatively:
     dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark
 
 Optional arguments after `--`: `--root <consumer project directory>` and
-`--report <json file>`. The runner reads the actual .seg files and four
+`--report <json file>`. The runner reads the actual .seg files and six
 small characterization fixtures, runs both parsers, and records diagnostics,
 world IDs, declaration counts and declaration start offsets, and timings.
 It returns nonzero on any mismatch. The report is written in the OS temp
@@ -69,3 +69,37 @@ On an installation with NuGet.org disabled, restore this experimental project
 explicitly with `dotnet restore Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --source https://api.nuget.org/v3/index.json`,
 then use `dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore`.
 No global NuGet configuration is changed.
+
+## Structural experiment (7c)
+
+The 7b diagnostic run passed all four fixtures but only two of seven
+real files. ActionHandlers timed out after 20.9 s (legacy 85.5 ms);
+BeforeActionExecuted and StartGame took about 1.8 s each; the other
+five real files did not complete. The most expensive
+decisions were rawLine, separators and block/statement loops. Increasing
+the timeout or switching prediction modes again is not the next step.
+
+This revision replaces that grammar with a line-oriented internal token
+contract. LogicalTokenFramer consumes the existing lexer output without
+using the legacy AST: blank lines collapse, expression continuations and
+multiline named-cutscene headers are folded, raw narrative is represented
+by one opaque token retaining original source offsets. Each logical
+statement owns one NL token; block boundaries are disjoint from ordinary
+statement starts; implicit consecutive add siblings share one final END.
+ANTLR still parses declarations, statements and expressions. The legacy
+grammar and diagnostic baseline remain available at acd5abd1.
+
+The new runner also compares statement counts (including nested if/for/add
+and named-cutscene bodies), reports original versus normalized token counts,
+and exercises explicit versus implicit cycle boundaries and raw punctuation.
+No production component uses the new framer or grammar. This is a feasibility
+experiment, not a fully compatible parser: same-line block bodies, uncommon
+contextual keywords in expression/statement positions, and arbitrary
+multiline expressions are not yet certified. Framing can be stricter than
+the legacy parser; a corpus mismatch must not be hidden or fixed by silently
+editing user sources. Exact AST, diagnostics, raw text and translation
+equivalence remain unverified. If the experiment remains substantially
+slower, retain the handwritten parser and improve recovery there.
+
+Use the same --no-restore command and send the JSON, even on failure. The
+hard worker timeout remains 22 seconds with the default budget.
