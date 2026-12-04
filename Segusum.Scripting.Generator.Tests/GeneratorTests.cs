@@ -504,11 +504,11 @@ public sealed class GeneratorTests
         Assert.Contains(workspace.FindReferences("Gameplay/Nav.seg", 6, 8), x => x.Location.Path == "Gameplay/Nav.seg");
         Assert.Contains("olivia", workspace.GetCompletions("Gameplay/Nav.seg", 6, 14));
 
-        var methodFromDsl = workspace.FindReferences("Gameplay/Nav.seg", 3, 9).Select(x => (x.Location.Path, x.Location.Span.Start, x.Location.Kind)).ToArray();
+        var methodFromDsl = workspace.FindReferences("Gameplay/Nav.seg", 3, 10).Select(x => (x.Location.Path, x.Location.Span.Start, x.Location.Kind)).ToArray();
         var methodFromCSharp = workspace.FindReferences("World.cs", 1, worldText.IndexOf("helper", StringComparison.Ordinal) + 1).Select(x => (x.Location.Path, x.Location.Span.Start, x.Location.Kind)).ToArray();
         Assert.Equal(methodFromCSharp, methodFromDsl);
 
-        var functionDefinition = workspace.GetDefinition("Gameplay/Nav.seg", 3, 9);
+        var functionDefinition = workspace.GetDefinition("Gameplay/Nav.seg", 3, 10);
         Assert.NotNull(functionDefinition);
         Assert.Equal("helper", functionDefinition!.DisplayName);
         var memberDefinition = workspace.GetDefinition("Gameplay/Nav.seg", 6, 17);
@@ -622,10 +622,10 @@ public sealed class GeneratorTests
         Assert.NotNull(definition);
         Assert.Equal("ncsTest", definition!.DisplayName);
         Assert.Equal("dsl-definition", definition.Location.Kind);
-        var symbolReferences = workspace.FindReferences("Gameplay/Named.seg", 8, 29);
+        var symbolReferences = workspace.FindReferences("Gameplay/Named.seg", 8, 30);
         Assert.Contains(symbolReferences, x => x.Location.Span.Line == 3 && x.Location.Span.Column == 20);
         Assert.Contains(symbolReferences, x => x.Location.Span.Line == 8);
-        Assert.Contains("ncsTest", workspace.GetCompletions("Gameplay/Named.seg", 8, 29));
+        Assert.Contains("ncsTest", workspace.GetCompletions("Gameplay/Named.seg", 8, 30));
 
         var rename = workspace.RenameSymbol("Gameplay/Named.seg", 3, 20, "ncsNuova");
         Assert.True(rename.Succeeded, string.Join(Environment.NewLine, rename.Diagnostics));
@@ -826,7 +826,7 @@ public sealed class GeneratorTests
         var generated = Generated(result);
         Assert.Contains("protected override bool hasGeneratedBeforeRoomChange => true;", generated);
         Assert.Contains("protected override void beforeRoomChangeGenerated(Room from, Room to, WalkPath fromToSegment, WalkPath fullPath, BeforeRoomChangeInput e)", generated);
-        Assert.Contains("if (from == roomA && to == roomB)", generated);
+        Assert.Contains("if ((from == roomA && to == roomB))", generated);
         Assert.Contains("e.canChangeRoom = false;", generated);
         Assert.DoesNotContain("foreach", generated, StringComparison.Ordinal);
         AssertGeneratedCompilationSucceeds(result);
@@ -839,7 +839,7 @@ public sealed class GeneratorTests
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("public override void after_action_executed(CutScene cs, ActionContext actionContext)", generated);
-        Assert.Contains("actionContext.WasPerformedOn((dracula))", generated);
+        Assert.Contains("actionContext.WasPerformedOn(dracula)", generated);
         Assert.Contains("actionContext.IsMove", generated);
         AssertGeneratedCompilationSucceeds(result);
     }
@@ -880,7 +880,7 @@ public sealed class GeneratorTests
     [Fact]
     public void BeforeRoomChangeExposesTechnicalParametersThroughNormalExpressions()
     {
-        var result = Run("before-room-change:\n    if e.canChangeRoom and fromToSegment.contains roomA:\n        e.canChangeRoom = false\n    end\n    var first = fullPath.locations.First\n    if not curCutScene.isEmpty:\n        e.canChangeRoom = true\n    end\nend", "public Room roomA = null!;");
+        var result = Run("before-room-change:\n    if (e.canChangeRoom and (fromToSegment.contains roomA)):\n        e.canChangeRoom = false\n    end\n    var first = fullPath.locations.First ()\n    if (not ((curCutScene).isEmpty)):\n        e.canChangeRoom = true\n    end\nend", "public Room roomA = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.True(generated.Contains("e.canChangeRoom=false;", StringComparison.Ordinal), generated);
@@ -1273,9 +1273,9 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var result = Run("def main:\n changeRoom roomA callRoomChangedHandler=true\n narRoom \"Testo\" roomA removeIfLast=false alsoShowGraphicsInTextMode=true\n removeObjective objective solved=false\nend", "public Room roomA = null!; public Objective objective = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
-        Assert.Contains("changeRoom(roomA,callRoomChangedHandler: true)", generated);
-        Assert.Contains("narRoom(\"Testo\",roomA,removeIfLast: false,alsoShowGraphicsInTextMode: true)", generated);
-        Assert.Contains("removeObjective(objective,solved: false)", generated);
+        Assert.Contains("changeRoom(roomA, callRoomChangedHandler: true)", generated);
+        Assert.Contains("narRoom(\"Testo\", roomA, removeIfLast: false, alsoShowGraphicsInTextMode: true)", generated);
+        Assert.Contains("removeObjective(objective, solved: false)", generated);
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1294,7 +1294,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var result = Run("def main:\n if ((objectiveIsCurrent puTest) and flag):\n  changeRoom roomA callRoomChangedHandler=false\n end\nend", "public Objective puTest = null!; public bool flag = true; public Room roomA = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("objectiveIsCurrent(puTest) && flag", Generated(result));
-        Assert.Contains("changeRoom(roomA,callRoomChangedHandler: false)", Generated(result));
+        Assert.Contains("changeRoom(roomA, callRoomChangedHandler: false)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1339,8 +1339,8 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     {
         var result = Run("def main:\n var rooms = [\n  roomA,\n  roomB\n ]\n if (rooms.Contains roomA):\n  var found = true\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
-        Assert.Contains("new[] { roomA, roomB }", Generated(result));
-        Assert.Contains("System.Linq.Enumerable.Contains(rooms,roomA)", Generated(result));
+        Assert.Contains("new System.Collections.Generic.List<Room>() { roomA, roomB }", Generated(result));
+        Assert.Contains("System.Linq.Enumerable.Contains(rooms, roomA)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1349,8 +1349,8 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     {
         var result = Run("def main:\n var numbers = [1, 2, 3]\n var words = [\"a\", \"b\"]\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
-        Assert.Contains("new[] { 1, 2, 3 }", Generated(result));
-        Assert.Contains("new[] { \"a\", \"b\" }", Generated(result));
+        Assert.Contains("new System.Collections.Generic.List<int>() { 1, 2, 3 }", Generated(result));
+        Assert.Contains("new System.Collections.Generic.List<string>() { \"a\", \"b\" }", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1649,7 +1649,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void StaticEnumAndMemberAccessResolveThroughGeneralTypeLookup()
     {
-        var result = Run("def enumValue ret NarSize:\n    ret NarSize.Medium\nend\ndef staticValue ret int:\n    ret World.StaticValue\nend\nuse thing here:\n    narImg \"x\" \"img.png\" size: NarSize.Medium\nend", "public static int StaticValue => 3; public LogicObj thing = null!;");
+        var result = Run("def enumValue ret NarSize:\n    ret NarSize.Medium\nend\ndef staticValue ret int:\n    ret World.StaticValue\nend\nuse thing here:\n    narImg \"x\" \"img.png\" size=NarSize.Medium\nend", "public static int StaticValue => 3; public LogicObj thing = null!;");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);

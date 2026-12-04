@@ -33,10 +33,10 @@ public sealed class SegOwnershipWorkflowTests
                 room-changed room:
                     var cyc = new-cycle
                     add cyc ownedId
-                        when it.notSeenRecently 1
+                        when (it.notSeenRecently 1)
                     end
                     var value = OwnedHelper true
-                    KeptHelper
+                    KeptHelper ()
                 end
                 def OwnedHelper value: bool ret bool:
                     ret value

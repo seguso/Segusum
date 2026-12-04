@@ -94,8 +94,8 @@ public sealed class SemanticCacheTests
         var world = compilation.GetTypeByMetadataName("Demo.Pinco")!;
         var other = compilation.GetTypeByMetadataName("Demo.Other")!;
         var indexes = new CSharpSemanticIndexCache(compilation);
-        var original = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target 1\n    onlyHere\nend\n"));
-        var changed = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target\n    onlyHere\nend\n"));
+        var original = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target 1\n    onlyHere ()\nend\n"));
+        var changed = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target ()\n    onlyHere ()\nend\n"));
         Assert.Empty(original.Diagnostics);
         Assert.Empty(changed.Diagnostics);
 

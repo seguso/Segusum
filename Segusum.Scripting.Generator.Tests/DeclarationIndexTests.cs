@@ -35,7 +35,7 @@ public sealed class DeclarationIndexTests
     {
         var compilation = CompilationWith("public void native(int value) { } public void target(int value) { }");
         var definitions = new DslSource("Definitions.seg", "world game\n\ndef target value: int:\nend\n");
-        var caller = new DslSource("Caller.seg", "world game\ndef caller:\n    target 1\n    target\n    native 1\n    native\nend\n");
+        var caller = new DslSource("Caller.seg", "world game\ndef caller:\n    target 1\n    target ()\n    native 1\n    native ()\nend\n");
         var index = Index(compilation, definitions, caller);
         // DSL functions take precedence over a C# method of the same name.
         var valid = index.TryGetDefinition(caller.Path, 3, 5);
@@ -65,7 +65,7 @@ public sealed class DeclarationIndexTests
         var compilation = CompilationWith(
             "public void target(int value) { } public void overloaded(int value) { } public void overloaded(string value) { }");
         var caller = new DslSource("Caller.seg",
-            "world game\ndef caller:\n    overloaded 1\n    overloaded\n    // target\n    nar: target\n    this.target 1\nend\n");
+            "world game\ndef caller:\n    overloaded 1\n    overloaded ()\n    // target ()\n    nar: target ()\n    this.target 1\nend\n");
         var index = Index(compilation, caller);
         Assert.Null(index.TryGetDefinition(caller.Path, 3, 5));
         Assert.Null(index.TryGetDefinition(caller.Path, 4, 5));
@@ -87,7 +87,7 @@ public sealed class DeclarationIndexTests
     public void IndexDeclinesDuplicateNormalizedDslFunctions()
     {
         var compilation = CompilationWith("");
-        var source = new DslSource("Duplicate.seg", "world game\ndef test-name:\nend\ndef testName:\nend\ndef caller:\n    testName\nend\n");
+        var source = new DslSource("Duplicate.seg", "world game\ndef test-name:\nend\ndef testName:\nend\ndef caller:\n    testName ()\nend\n");
         var index = Index(compilation, source);
         Assert.Null(index.TryGetDefinition(source.Path, 7, 5));
     }

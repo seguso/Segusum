@@ -11,7 +11,7 @@ public sealed class SegOwnershipTests
     public void OwnershipUsesDeclarationsNotReferences()
     {
         using var fixture = new OwnershipFixture();
-        var report = fixture.Analyze("world game\nvar cyc = new-cycle\nadd cyc ownedCycle\nend\nroom-changed roomX:\n    named-cutscene ownedScene \"Owned\" curRoom:\n    end\n    ret namedCutSceneIsSeen referencedScene\nend\n");
+        var report = fixture.Analyze("world game\nvar cyc = new-cycle\nadd cyc ownedCycle\nend\nroom-changed roomX:\n    named-cutscene ownedScene \"Owned\" curRoom:\n    end\n    ret (namedCutSceneIsSeen referencedScene)\nend\n");
 
         Assert.Contains("ownedCycle", report.RemoveFromCSharp);
         Assert.Contains("ownedScene", report.RemoveFromCSharp);
@@ -24,7 +24,7 @@ public sealed class SegOwnershipTests
     public void MissingReferenceOnlyRuntimeSymbolIsReportedSeparately()
     {
         using var fixture = new OwnershipFixture(includeReferencedRuntimeSymbol: false);
-        var report = fixture.Analyze("world game\nvar cyc = new-cycle\nadd cyc ownedCycle\nend\ndef seen:\n    ret namedCutSceneIsSeen referencedScene\nend\n");
+        var report = fixture.Analyze("world game\nvar cyc = new-cycle\nadd cyc ownedCycle\nend\ndef seen:\n    ret (namedCutSceneIsSeen referencedScene)\nend\n");
 
         Assert.Contains("referencedScene", report.MissingReferenceOnlyRuntimeSymbols);
         Assert.DoesNotContain("referencedScene", report.RemoveFromCSharp);
@@ -58,7 +58,7 @@ public sealed class SegOwnershipTests
     public void MethodsDeclaredBySegAreOwnedButReferencedHelpersRemain()
     {
         using var fixture = new OwnershipFixture();
-        var report = fixture.Analyze("world game\ndef migrated value: int ret bool:\n    ret true\nend\ndef caller:\n    kept\nend\n");
+        var report = fixture.Analyze("world game\ndef migrated value: int ret bool:\n    ret true\nend\ndef caller:\n    kept ()\nend\n");
 
         Assert.Contains(report.MethodsToRemove, x => x.Name == "migrated" && x.ParameterTypes.SequenceEqual(new[] { "int" }));
         Assert.Contains(report.MethodsKept, x => x.Name == "kept");

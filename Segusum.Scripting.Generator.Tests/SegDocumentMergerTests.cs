@@ -12,7 +12,7 @@ public sealed class SegDocumentMergerTests
     public void MergingTheSameGeneratedDeclarationsTwiceIsIdempotent()
     {
         const string baseText = "world game\n\ndef existing ret bool:\n    ret true\nend\n";
-        const string addition = "world game\n\n// preserved generated comment\ndef helper value: int ret bool:\n    ret value > 0\nend\n";
+        const string addition = "world game\n\n// preserved generated comment\ndef helper value: int ret bool:\n    ret (value > 0)\nend\n";
 
         var first = SegDocumentMerger.Merge("base.seg", baseText, new[] { ("helper.seg", addition) });
         var second = SegDocumentMerger.Merge("base.seg", first.Text, new[] { ("helper.seg", addition) });
