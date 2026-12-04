@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Segusum.Scripting.Core;
 
@@ -29,10 +30,15 @@ internal static class GroupedWhereExperiment
                 foreach (var child in Queries(item)) yield return child;
             yield break;
         }
-        // Only recurse into DSL AST records and their arguments. Value
-        // tuples here are function parameter metadata, not expressions.
-        if (node is not (DslNode or DslDocument or DslArgument) &&
-            node.GetType().Namespace != typeof(DslDocument).Namespace) yield break;
+        // IF branches contain tuples of condition and body.
+        if (node is ITuple tuple)
+        {
+            for (int i = 0; i < tuple.Length; i++)
+                foreach (var child in Queries(tuple[i])) yield return child;
+            yield break;
+        }
+        // Only recurse into DSL AST records and their arguments.
+        if (node is not (DslNode or DslDocument or DslArgument)) yield break;
         foreach (var property in node.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public))
         {
             if (!property.CanRead || property.GetIndexParameters().Length != 0) continue;

@@ -233,12 +233,17 @@ FileResult Check(string path, string text)
         try
         {
             result.GroupedWhere = GroupedWhereExperiment.Run(source, legacy.Document, budgetMs);
+            if (path == "<fixture:query-migration-branches-and-raw-text>" &&
+                (result.GroupedWhere.Queries != 3 || result.GroupedWhere.AlreadyGrouped != 1 ||
+                 result.GroupedWhere.Edits.Length != 2))
+                throw new InvalidOperationException("Expected 3 comprehension queries, 1 already grouped and 2 edits.");
             Console.WriteLine($"GROUPED WHERE queries={result.GroupedWhere.Queries} edits={result.GroupedWhere.Edits.Length} " +
                 $"original={result.GroupedWhere.Original.MedianMs:0.00}ms grouped={result.GroupedWhere.Grouped.MedianMs:0.00}ms " +
                 $"fallbacks={result.GroupedWhere.Original.FallbackRuns}/{result.GroupedWhere.Grouped.FallbackRuns}");
         }
         catch (Exception ex)
         {
+            result.GroupedWhere = null;
             result.GroupedWhereFailure = ex.ToString();
             Console.Error.WriteLine(result.GroupedWhereFailure);
         }
@@ -486,6 +491,20 @@ try
         })
             fixtures[name] = "world game\ndef example things: List<LogicObj>:\n    var result = " + expression + "\nend\n";
     }
+    if (groupedWhere)
+        fixtures["query-migration-branches-and-raw-text"] = """
+            world game
+            def example things: List<LogicObj>:
+                if true:
+                    var selected = [from things x where (x.isHere) and actor.hasObject x select x]
+                    var already = [from things x where (x.isHere) select x]
+                    var check = exists [from things x where actor.hasObject x]
+                    olivia: [from things x where fake select x]
+                else:
+                    var other = [from things x where actor.hasObject x select x]
+                end
+            end
+            """;
     foreach (var fixture in fixtures)
         files.Add(CheckIsolated("<fixture:" + fixture.Key + ">", fixture.Value));
 
