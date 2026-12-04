@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Antlr4.Runtime;
 using Antlr4.Runtime.Atn;
 using Antlr4.Runtime.Misc;
+using Antlr4.Runtime.Tree;
 using Segusum.Scripting.Core;
 using Segusum.Scripting.Antlr.Generated;
 
@@ -108,14 +109,16 @@ public static class AntlrFrontend
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
         int TokenCount, int OriginalTokenCount, int RawPayloadCount, string PredictionMode, double LexAndAdaptMs,
         double LexerMs,
-        IReadOnlyList<AttemptMetrics> Attempts);
+        IReadOnlyList<AttemptMetrics> Attempts, StructuralSummary? StreamedStructure = null);
+
+    public sealed record StructuralSummary(string? World, int[] DeclarationOffsets, int[] StatementOffsets);
 
     public sealed record DecisionMetrics(int Decision, string Rule, int Calls, double TotalMs, double MaxMs);
     public sealed record AttemptMetrics(string Mode, double ElapsedMs, string Outcome, IReadOnlyList<DecisionMetrics> HotDecisions);
 
     public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default,
         TimeSpan? attemptBudget = null, bool llOnly = false, bool profile = true,
-        bool eagerTokens = false)
+        bool eagerTokens = false, bool streamStructure = false)
     {
         var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
@@ -128,7 +131,7 @@ public static class AntlrFrontend
         var budget = attemptBudget ?? TimeSpan.FromSeconds(8);
         var attempts = new List<AttemptMetrics>();
 
-        (SegGrammarParser.DocumentContext? Tree, List<SyntaxIssue> Diagnostics) TryParse(bool sll)
+        (SegGrammarParser.DocumentContext? Tree, List<SyntaxIssue> Diagnostics, StructuralSummary? Structure) TryParse(bool sll)
         {
             string mode = sll ? "SLL" : "LL";
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -146,6 +149,13 @@ public static class AntlrFrontend
             parser.RemoveErrorListeners();
             parser.AddErrorListener(new ErrorCollector(syntaxDiagnostics));
             if (sll) parser.ErrorHandler = new BailErrorStrategy();
+            // The listener is attempt-local: discard partial SLL reductions.
+            var listener = streamStructure ? new StructureListener() : null;
+            if (listener != null)
+            {
+                parser.BuildParseTree = false;
+                parser.AddParseListener(listener);
+            }
             var timer = Stopwatch.StartNew();
             var outcome = "error";
             using var heartbeat = simulator == null ? null : new Timer(_ => simulator.LogProgress(mode),
@@ -156,13 +166,13 @@ public static class AntlrFrontend
                 var tree = parser.document();
                 ct.ThrowIfCancellationRequested();
                 outcome = syntaxDiagnostics.Count == 0 ? "success" : "syntax-errors";
-                return (tree, syntaxDiagnostics);
+                return (tree, syntaxDiagnostics, listener?.Snapshot());
             }
             catch (ParseCanceledException) when (sll && !ct.IsCancellationRequested)
             {
                 outcome = "bail-fallback";
                 if (profile) Console.Error.WriteLine("antlrFallback reason=sll-syntax-or-context-conflict");
-                return (null, syntaxDiagnostics);
+                return (null, syntaxDiagnostics, null);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
             {
@@ -187,14 +197,14 @@ public static class AntlrFrontend
             var first = TryParse(true);
             if (first.Tree != null && first.Diagnostics.Count == 0)
                 return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-                    "SLL", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts);
+                    "SLL", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts, first.Structure);
         }
         // A syntax bail in SLL is not itself a grammar rejection. Retry
         // from the beginning with a fresh parser and full LL prediction.
         // A timeout is different: do not run the same expensive input twice.
         var second = TryParse(false);
         return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts);
+            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts, second.Structure);
     }
 
     internal static int TokenType(DslToken token) => token.Kind switch
@@ -259,6 +269,36 @@ public static class AntlrFrontend
                 throw new InvalidOperationException($"Framed token mismatch at index {i}: {source.Path}");
         }
         return deferred.Count;
+    }
+
+    // Generic rule callbacks work without a generated typed listener.
+    // Probe structural reductions only, not the final DSL AST.
+    internal static bool IsCountedStatement(ParserRuleContext ctx) =>
+        ctx is SegGrammarParser.CommonStatementContext or
+            SegGrammarParser.NestedAddElementContext or SegGrammarParser.ClauseGenericStatementContext ||
+        ctx is SegGrammarParser.GenericTailContext && ctx.Parent is
+            (SegGrammarParser.StatementContext or SegGrammarParser.HandlerItemContext);
+
+    private sealed class StructureListener : IParseTreeListener
+    {
+        private string? world;
+        private readonly List<int> declarations = new();
+        private readonly List<int> statements = new();
+
+        public void EnterEveryRule(ParserRuleContext ctx)
+        {
+            if (ctx is SegGrammarParser.DeclarationContext)
+                declarations.Add(ctx.Start.StartIndex);
+            else if (IsCountedStatement(ctx))
+                statements.Add(ctx.Start.StartIndex);
+            else if (ctx is SegGrammarParser.WordContext && ctx.Parent is SegGrammarParser.DocumentContext)
+                world = ctx.Start.Text;
+        }
+
+        public void ExitEveryRule(ParserRuleContext ctx) { }
+        public void VisitTerminal(ITerminalNode node) { }
+        public void VisitErrorNode(IErrorNode node) { }
+        public StructuralSummary Snapshot() => new(world, declarations.ToArray(), statements.ToArray());
     }
 
     private sealed class CheckedTokenStream(ITokenSource source, CancellationToken ct) : CommonTokenStream(source)

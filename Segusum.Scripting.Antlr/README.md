@@ -179,3 +179,29 @@ and is not an exact reproduction of all 7d implementation details.
 No AST is built yet. A direct AST builder using listener/actions without
 retaining the full parse tree is a separate follow-up experiment; do not
 count recognition-only timing as AST production performance.
+
+## Tranche 8a: streaming listener feasibility probe
+
+The 7e report passed 14/14 cases. Warm corpus sum of medians: legacy
+127.7 ms, ANTLR 165.1 ms, lex/adapt 66.1 ms. Keep the paired eager/deferred
+token comparison and exact framed-token equivalence check.
+
+This experiment adds a generic parse listener with BuildParseTree=false.
+It reduces the world ID and declaration/statement start offsets during
+parsing, without walking a full parse tree afterward. Every streamed
+result must match the validated tree path's statement offset sequence,
+the legacy declaration offsets and world ID, and have no diagnostics.
+Each prediction attempt owns its listener; failed SLL state is discarded
+before LL fallback. The worker rotates legacy, eager tree, deferred tree
+and streaming paths with the same warmup/sample counts and deadline.
+The report adds separate stream timings and allocations.
+
+This is NOT the actual Syntax.cs AST builder. Rule contexts and terminal
+callback nodes may still allocate. The probe tests whether there is a
+useful performance benefit to streaming before committing to a more
+complex AST builder. If the benefit is small, prefer a visitor. Neither
+path is yet a semantically equivalent production parser.
+
+Run **DSL: ANTLR listener benchmark Litgir (tranche 8a)** or the existing
+Benchmark --no-restore command. No change to grammar, production parser
+or extension.

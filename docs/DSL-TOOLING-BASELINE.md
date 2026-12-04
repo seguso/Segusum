@@ -201,3 +201,15 @@ materialization and benchmark both strategies in the same warmed worker,
 including allocation and separated lexer/adaptation costs. No production
 changes. Direct AST construction without retaining a full parse tree is
 the next separate experiment, still subject to full AST equivalence.
+
+### Tranche 8a: listener feasibility experiment
+
+The 7e corpus report passed 14/14, with 165.1 ms vs 127.7 ms legacy
+(sum of warm per-file medians). Before implementing the complete AST,
+compare a generic parse listener (BuildParseTree=false) with the normal
+tree path. Preserve the paired eager/deferred materialization comparison
+and exact token equality validation from d8956b3e. Rotate four paths
+within each bounded worker; verify listener world, declaration and
+statement offsets. Record timings and allocations separately.
+No AST equivalence claim; use results to choose listener vs visitor
+for the actual AST builder. No production changes.
