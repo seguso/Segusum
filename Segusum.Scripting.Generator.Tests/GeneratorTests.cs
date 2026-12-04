@@ -17,9 +17,45 @@ namespace Segusum.Scripting.Generator.Tests;
 public sealed class GeneratorTests
 {
     [Fact]
+    public void ExplicitSyntaxCompilesRootNestedNamedAndZeroArgumentCalls()
+    {
+        var result = Run("def main ret int:\n    var a = number ()\n    var b = choose x=(number)\n    if ((positive a) and not (positive b)):\n        ret (choose a)\n    end\n    ret (a + b)\nend",
+            "public int number() => 1; public int choose(int x) => x; public bool positive(int x) => x > 0;");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
+        AssertGeneratedCompilationSucceeds(result);
+    }
+
+    [Theory]
+    [InlineData("ret getRoom x")]
+    [InlineData("ret a + b")]
+    [InlineData("if not (f x):\n        ret\n    end")]
+    [InlineData("when f x")]
+    [InlineData("refresh")]
+    [InlineData("var a = f x + 1")]
+    [InlineData("f x flag: true")]
+    public void ManualParserRejectsOldCompoundSyntax(string statement)
+    {
+        var parsed = DslParser.Parse(new DslSource("test.seg", "world game\ndef test:\n    " + statement + "\nend"));
+        Assert.NotEmpty(parsed.Diagnostics);
+    }
+
+    [Fact]
+    public void ManualParserPreservesExplicitAssignmentReceiver()
+    {
+        var parsed = DslParser.Parse(new DslSource("test.seg", "world game\ndef test:\n    (curCutScene).canBeSkipped = true\nend"));
+        Assert.Empty(parsed.Diagnostics);
+        var function = Assert.IsType<FunctionDeclaration>(Assert.Single(parsed.Document.Declarations));
+        var assignment = Assert.IsType<AssignmentStatement>(Assert.Single(function.Body));
+        Assert.Equal("canBeSkipped", assignment.MemberName);
+        var call = Assert.IsType<CallExpression>(assignment.Receiver);
+        Assert.Equal("curCutScene", call.Name);
+        Assert.Empty(call.Arguments);
+    }
+
+    [Fact]
     public void NormalOverloadWinsTieWithExpandedParamsOverload()
     {
-        var result = Run("def main ret int:\n    ret choose 1\nend",
+        var result = Run("def main ret int:\n    ret (choose 1)\nend",
             "public int choose(int x) => x; public int choose(int x, params int[] rest) => x;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         AssertGeneratedCompilationSucceeds(result);

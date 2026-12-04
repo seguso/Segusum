@@ -92,7 +92,7 @@ internal static class ExplicitCallMigration
                 var bytes = File.ReadAllBytes(path);
                 bool bom = bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
                 var source = new DslSource(path, Utf8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)));
-                var old = DslParser.Parse(source);
+                var old = DslParser.ParseLegacy(source);
                 if (old.Diagnostics.Count != 0)
                     throw new InvalidOperationException("Original source does not parse with the legacy parser: " + path + "\n" +
                         string.Join("\n", old.Diagnostics.Take(20)));

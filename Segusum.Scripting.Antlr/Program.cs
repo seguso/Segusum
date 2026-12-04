@@ -51,7 +51,7 @@ FileResult Check(string path, string text)
 {
     Console.WriteLine("Parsing " + path);
     var original = new DslSource(path, text);
-    var originalParse = DslParser.Parse(original);
+    var originalParse = DslParser.ParseLegacy(original);
     GroupedWhereExperiment.Verified migration;
     DslSource source;
     try
@@ -60,7 +60,7 @@ FileResult Check(string path, string text)
             throw new InvalidOperationException("Original source failed legacy parsing.");
         var grouped = GroupedWhereExperiment.Group(original, originalParse.Document);
         source = new DslSource(path, grouped.Text);
-        var migrated = DslParser.Parse(source);
+        var migrated = DslParser.ParseLegacy(source);
         var comparison = AstComparison.Compare(originalParse.Document, migrated.Document, groupedWhereMigration: true);
         if (migrated.Diagnostics.Count != 0 || !comparison.Equal)
             throw new InvalidOperationException("WHERE migration changed AST: " + JsonSerializer.Serialize(comparison));
@@ -81,7 +81,7 @@ FileResult Check(string path, string text)
     // Both timed parsers receive exactly the same transformed source.
     // The transformation and its checks are never timed.
     var legacyTimer = Stopwatch.StartNew();
-    var legacy = DslParser.Parse(source);
+    var legacy = DslParser.ParseLegacy(source);
     legacyTimer.Stop();
     var legacyDeclarations = legacy.Document.Declarations.Select(d => d.Span.Start).ToArray();
     var result = new FileResult(path, source.Text.Length, legacy.Document.WorldId, legacyDeclarations.Length,
@@ -111,7 +111,7 @@ FileResult Check(string path, string text)
     {
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var started = Stopwatch.GetTimestamp();
-        var p = DslParser.Parse(source);
+        var p = DslParser.ParseLegacy(source);
         var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         CheckLegacy(p.Document, p.Diagnostics);
@@ -319,7 +319,7 @@ FileResult CheckIsolated(string path, string content)
     {
         // Obtain the baseline even when the child was forcibly stopped.
         var baselineTimer = Stopwatch.StartNew();
-        var baseline = DslParser.Parse(new DslSource(path, content));
+        var baseline = DslParser.ParseLegacy(new DslSource(path, content));
         return new FileResult(path, content.Length, baseline.Document.WorldId,
             baseline.Document.Declarations.Count, baselineTimer.Elapsed.TotalMilliseconds, baseline.Diagnostics.ToArray())
         {

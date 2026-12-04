@@ -88,7 +88,7 @@ internal static class ExplicitAstBenchmark
                     if (oldText.Length > 0 && oldText[0] == '\ufeff') oldText = oldText[1..];
                     var original = new DslSource(path, oldText);
                     var current = new DslSource(path, File.ReadAllText(path));
-                    var legacy = DslParser.Parse(original);
+                    var legacy = DslParser.ParseLegacy(original);
                     if (legacy.Diagnostics.Count != 0)
                     {
                         oldDiagnostics.AddRange(legacy.Diagnostics);
@@ -198,7 +198,7 @@ internal static class ExplicitAstBenchmark
         {
             long bytes = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
-            var parsed = DslParser.Parse(pair.Original);
+            var parsed = DslParser.ParseLegacy(pair.Original);
             double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
             if (parsed.Diagnostics.Count != 0 || !AstComparison.Compare(pair.Legacy, parsed.Document, 1).Equal)

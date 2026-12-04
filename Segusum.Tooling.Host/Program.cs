@@ -6,6 +6,25 @@ using Segusum.Scripting.Core;
 using Segusum.Scripting.Semantics;
 using Segusum.Scripting.Tooling;
 
+if (args.Contains("--verify-manual-parser", StringComparer.Ordinal))
+{
+    string? Option(string name)
+    {
+        int i = Array.IndexOf(args, name);
+        if (i < 0) return null;
+        if (i + 1 >= args.Length) throw new ArgumentException("Missing value for " + name);
+        return args[i + 1];
+    }
+    string root = Path.GetFullPath(Option("--root") ??
+        new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }.FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
+    string report = Path.GetFullPath(Option("--report") ?? Path.Combine(Path.GetTempPath(),
+        "segusum-manual-parser-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ".json"));
+    Environment.ExitCode = await ManualSyntaxVerification.RunAsync(root, report, Option("--project"),
+        Option("--baseline-root"), Option("--baseline-ref") ?? "1092d818d7dbaa82dd0ae6e4c54fcdbaf6a07976",
+        int.Parse(Option("--warm-runs") ?? "7", System.Globalization.CultureInfo.InvariantCulture));
+    return;
+}
+
 var host = new ToolingHost();
 if (args.Contains("--lsp", StringComparer.Ordinal))
     await new LspServer(host, Console.OpenStandardInput(), Console.OpenStandardOutput()).RunAsync();

@@ -250,6 +250,12 @@ public static partial class DslParser
                 case "makes-no-sense": return new MakesNoSenseStatement(span); case "prevent-room-change": return new PreventRoomChangeStatement(span); case "mark-happened-once": return new MarkHappenedOnceStatement(ArgumentValue(), span); case "mark-happened": return new MarkHappenedStatement(ArgumentValue(), span); case "finish-game": return new FinishGameStatement(span); case "do-not-advance-time": return new DoNotAdvanceTimeStatement(span);
                 case "named-cutscene": return ParseNamedCutscene(span);
                 case "text-input": return new TextInputStatement(ArgumentValue(), span);
+                case "when": case "phrase": case "exp": case "possible-when":
+                {
+                    var value = ArgumentValue();
+                    return new CallStatement(new CallExpression(keyword, new[] { new DslArgument(null, value, value.Span) }, span)
+                    { NameSpan = span }, span);
+                }
                 case "nar-img": return ParseNarImg(span);
                 default:
                     if (Is(":")) return ParseDialogue(keyword, span);
