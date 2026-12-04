@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -18,6 +19,46 @@ public sealed class CSharpSemanticIndexCache
     public int RoomChangedIndexBuildCount { get; private set; }
 
     public CSharpSemanticIndexCache(Compilation compilation) => this.compilation = compilation;
+
+    // These results depend only on this immutable Roslyn compilation (and,
+    // where appropriate, the current world). Never cache DSL binding state.
+    private readonly ConcurrentDictionary<string, INamedTypeSymbol?> metadataTypes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<INamedTypeSymbol, WorldResolutionCache> worldResolutions = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ITypeSymbol, ConcurrentDictionary<string, IReadOnlyList<ISymbol>>> receiverMembers = new(SymbolEqualityComparer.Default);
+
+    internal INamedTypeSymbol? MetadataType(string name, Func<INamedTypeSymbol?> resolve)
+        => GetOrResolve(metadataTypes, name, resolve);
+
+    internal WorldResolutionCache ForWorld(INamedTypeSymbol world)
+        => worldResolutions.GetOrAdd(world, _ => new WorldResolutionCache());
+
+    internal IReadOnlyList<ISymbol> ReceiverMembers(ITypeSymbol receiver, string key, Func<IReadOnlyList<ISymbol>> resolve)
+        => GetOrResolve(receiverMembers.GetOrAdd(receiver,
+            _ => new ConcurrentDictionary<string, IReadOnlyList<ISymbol>>(StringComparer.Ordinal)), key, resolve);
+
+    // Bound the text-keyed caches even during long editing sessions. Existing
+    // entries remain reusable; overflow misses use the original resolver.
+    private static TValue GetOrResolve<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, TKey key, Func<TValue> resolve)
+        where TKey : notnull
+    {
+        if (cache.TryGetValue(key, out var value)) return value;
+        if (cache.Count >= 16384) return resolve();
+        return cache.GetOrAdd(key, _ => resolve());
+    }
+
+    internal sealed class WorldResolutionCache
+    {
+        private readonly ConcurrentDictionary<string, IReadOnlyList<ISymbol>> members = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<ISymbol, bool> accessibility = new(SymbolEqualityComparer.Default);
+        private readonly ConcurrentDictionary<ISymbol, ConcurrentDictionary<ITypeSymbol, bool>> receiverAccessibility = new(SymbolEqualityComparer.Default);
+        internal IReadOnlyList<ISymbol> Members(string name, Func<IReadOnlyList<ISymbol>> resolve)
+            => GetOrResolve(members, name, resolve);
+        internal bool Accessible(ISymbol member, Func<bool> resolve)
+            => GetOrResolve(accessibility, member, resolve);
+        internal bool Accessible(ISymbol member, ITypeSymbol receiver, Func<bool> resolve)
+            => GetOrResolve(receiverAccessibility.GetOrAdd(member,
+                _ => new ConcurrentDictionary<ITypeSymbol, bool>(SymbolEqualityComparer.Default)), receiver, resolve);
+    }
 
     public IReadOnlyDictionary<string, INamedTypeSymbol?> GetTypeIndex(INamedTypeSymbol world)
     {

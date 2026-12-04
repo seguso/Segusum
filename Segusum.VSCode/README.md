@@ -1,4 +1,4 @@
-# Segusum DSL VS Code extension (0.1.7)
+# Segusum DSL VS Code extension (0.1.8)
 
 The extension uses the official VS Code language client and the standard LSP
 stdio protocol. The C# server runs the shared parser, binder, and declaration
@@ -14,7 +14,7 @@ Open the Segusum repository root in VS Code and run **DSL: Build & Install Segus
 VSIX (LSP)**. Alternatively, in Segusum.VSCode run `npm run package:install`.
 This requires Node/npm, the .NET SDK, the existing `vsce` CLI and `code` on PATH.
 The script installs locked dependencies, builds TypeScript, publishes the LSP
-host into the VSIX in a separate Lsp configuration, and installs 0.1.7.
+host into the VSIX in a separate Lsp configuration, and installs 0.1.8.
 Reload the Litgir VS Code window after installation. No host-path configuration
 is needed. The old `segusum.toolingHostPath` setting is deprecated and ignored
 so that an older 0.1.4 host cannot accidentally be started with the new client;
@@ -83,3 +83,19 @@ performance comparison.
 From this directory, `npm run build:dev` installs dependencies and builds
 both extension and server. The extension-host launch action runs this build.
 Generated node_modules, out and server directories are no longer checked in.
+
+## Binding cache (tranche 6)
+
+The binder caches C# metadata-name lookups (including misses), and editor
+snapshots share compilation-owned world member, accessibility and receiver
+member caches. C# compilation replacement discards all shared entries.
+No DSL symbols, diagnostics, bound calls, or local scopes are shared.
+The original one-argument DslBinder.Bind signature is retained for
+binary compatibility with previously compiled source generators.
+
+Run **DSL: binding cache Litgir (tranche 6)**. In addition to the earlier
+checks it measures completion on three newly edited snapshots, compares
+their completion names and references to the original, and records
+binder profiles and generated-tree counts. It does not impose a timing
+threshold because host load varies. Missing generated trees are explicitly
+reported and must be investigated before comparing compiler performance.

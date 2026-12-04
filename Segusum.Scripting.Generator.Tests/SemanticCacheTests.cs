@@ -81,6 +81,49 @@ public sealed class SemanticCacheTests
         Assert.Throws<OperationCanceledException>(() => binder.Bind(parsed.Document.Declarations, cts.Token));
     }
 
+    [Fact]
+    public void LegacyBinderSignatureRemainsAvailable()
+    {
+        Assert.NotNull(typeof(DslBinder).GetMethod("Bind", new[] { typeof(IReadOnlyList<DslDeclaration>) }));
+    }
+
+    [Fact]
+    public void SharedResolutionCachePreservesBindingAcrossSnapshotsAndWorlds()
+    {
+        var compilation = CreateCompilation("using Seg; namespace Demo { public class Pinco : WorldBase { public Pinco() : base(\"game\") { } public void target(int value) { } private void onlyHere() { } } public class Other : WorldBase { public Other() : base(\"other\") { } public void target(string value) { } } }");
+        var world = compilation.GetTypeByMetadataName("Demo.Pinco")!;
+        var other = compilation.GetTypeByMetadataName("Demo.Other")!;
+        var indexes = new CSharpSemanticIndexCache(compilation);
+        var original = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target 1\n    onlyHere\nend\n"));
+        var changed = DslParser.Parse(new DslSource("A.seg", "world game\ndef caller:\n    target\n    onlyHere\nend\n"));
+        Assert.Empty(original.Diagnostics);
+        Assert.Empty(changed.Diagnostics);
+
+        DslBinder Bind(INamedTypeSymbol targetWorld, DslParseResult parsed, CSharpSemanticIndexCache? cache, List<DslDiagnostic> diagnostics)
+        {
+            var binder = new DslBinder(compilation, targetWorld, diagnostics.Add, cache);
+            binder.Bind(parsed.Document.Declarations);
+            return binder;
+        }
+
+        void Compare(INamedTypeSymbol targetWorld, DslParseResult parsed)
+        {
+            var expectedDiagnostics = new List<DslDiagnostic>();
+            var actualDiagnostics = new List<DslDiagnostic>();
+            var expected = Bind(targetWorld, parsed, null, expectedDiagnostics);
+            var actual = Bind(targetWorld, parsed, indexes, actualDiagnostics);
+            Assert.Equal(expectedDiagnostics.ToArray(), actualDiagnostics.ToArray());
+            Assert.Equal(expected.Model.SemanticReferenceList.Select(x => (x.Span, x.Kind, x.CSharpSymbol?.ToDisplayString(), x.DslSymbol)).ToArray(),
+                actual.Model.SemanticReferenceList.Select(x => (x.Span, x.Kind, x.CSharpSymbol?.ToDisplayString(), x.DslSymbol)).ToArray());
+            Assert.Equal(expected.GetAccessibleWorldMembers().Select(x => x.ToDisplayString()).ToArray(),
+                actual.GetAccessibleWorldMembers().Select(x => x.ToDisplayString()).ToArray());
+        }
+        Compare(world, new DslParseResult(original.Document, original.Diagnostics));
+        Compare(world, new DslParseResult(changed.Document, changed.Diagnostics));
+        Compare(other, new DslParseResult(original.Document, original.Diagnostics));
+        Compare(world, new DslParseResult(original.Document, original.Diagnostics));
+    }
+
     private static CSharpCompilation CreateCompilation(string source)
     {
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!

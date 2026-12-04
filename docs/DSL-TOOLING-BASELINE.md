@@ -92,3 +92,30 @@ F12, explicit cancellation must preserve host usability, and an edited
 snapshot must cancel its obsolete completion. References and versioned
 rename are verified afterwards. No artificial delay or simulated
 binding is used. The output JSON includes concurrency measurements.
+
+## Tranche 6: reuse compilation-owned C# lookup results
+
+Tranche 5 passed 18 checks, including F12 1.63 ms while cold completion
+took 1402 ms, explicit cancellation 11.24 ms, obsolete completion 13.98 ms.
+Warm complete binding still cost approximately 700–800 ms. The user
+pointed out that intentionally triggering F12 during completion is not
+a useful workflow by itself; the practical value is discarding obsolete
+editor work. The next optimization targets actual completion latency.
+
+Rather than introducing incremental DSL binding, reuse pure C# resolution
+results across snapshots of the same compilation: metadata name (including
+null), accessible world members and accessibility scoped by world, and
+raw receiver members. Each binder still independently binds all DSL
+declarations, with independent mutable semantic state and diagnostics.
+Shared caches are concurrent and tied to the compilation lifetime; text-key
+maps have a soft 16384-entry admission limit. Restore the original public
+Bind(IReadOnlyList<DslDeclaration>) overload removed in tranche 5.
+The missing generated trees in that run could result from a binary
+signature mismatch with Litgir's packaged generator; this is a hypothesis
+to verify, not a confirmed diagnosis.
+
+The new smoke action records completion latencies on three changed
+snapshots, equivalence of completion names/references, binding profiles
+and generated C# output presence. Unit tests compare diagnostics, bound
+references and completion names with/without shared caches and across
+different worlds. No DSL grammar changes.

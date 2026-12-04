@@ -207,7 +207,7 @@ internal sealed class LspServer(ToolingHost host, Stream input, Stream output)
                     definitionProvider = true, referencesProvider = true, renameProvider = true,
                     completionProvider = new { triggerCharacters = new[] { "." }, resolveProvider = false }
                 },
-                serverInfo = new { name = "Segusum Language Server", version = "0.1.7" }
+                serverInfo = new { name = "Segusum Language Server", version = "0.1.8" }
             };
         }
         if (!initialized) throw new LspError(-32002, "Server not initialized.");

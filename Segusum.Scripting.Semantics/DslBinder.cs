@@ -152,6 +152,8 @@ public sealed class DslBinder
     private readonly Dictionary<ISymbol, bool> accessibilityBySymbol = new(SymbolEqualityComparer.Default);
     private readonly object accessibilityGate = new();
     private readonly CSharpSemanticIndexCache? semanticIndexes;
+    private readonly CSharpSemanticIndexCache.WorldResolutionCache? sharedWorldResolution;
+    private readonly Dictionary<string, INamedTypeSymbol?> metadataTypesByName = new(StringComparer.Ordinal);
     private bool typeIndexBuilt;
     private bool suppressDiagnostics;
     private readonly DslBinderProfile profile = new();
@@ -161,6 +163,7 @@ public sealed class DslBinder
     public DslBinder(Compilation compilation, INamedTypeSymbol world, Action<DslDiagnostic> report, CSharpSemanticIndexCache? semanticIndexes = null)
     {
         this.semanticIndexes = semanticIndexes;
+        sharedWorldResolution = semanticIndexes?.ForWorld(world);
         this.compilation = compilation; this.world = world; this.report = report;
         cycle = GetTypeByMetadataName("Seg.Cycle"); cycleElementId = GetTypeByMetadataName("Seg.CycleElemId"); namedCutsceneId = GetTypeByMetadataName("Seg.NamedCutSceneId");
         logicObj = GetTypeByMetadataName("Seg.LogicObj"); objective = GetTypeByMetadataName("Seg.Objective"); room = GetTypeByMetadataName("Seg.Room"); explanation = GetTypeByMetadataName("Seg.Explanation"); beforeRoomChangeInput = GetTypeByMetadataName("Seg.BeforeRoomChangeInput"); roomChangedInput = GetTypeByMetadataName("Seg.RoomChangedInput"); walkPath = GetTypeByMetadataName("Seg.WalkPath"); actionContext = GetTypeByMetadataName("Seg.ActionContext"); cutScene = GetTypeByMetadataName("Seg.CutScene");
@@ -168,7 +171,10 @@ public sealed class DslBinder
     }
     private CancellationToken bindCancellation;
 
-    public void Bind(IReadOnlyList<DslDeclaration> declarations, CancellationToken cancellationToken = default)
+    // Preserve the original CLR signature for previously built generators.
+    public void Bind(IReadOnlyList<DslDeclaration> declarations) => Bind(declarations, CancellationToken.None);
+
+    public void Bind(IReadOnlyList<DslDeclaration> declarations, CancellationToken cancellationToken)
     {
         bindCancellation = cancellationToken;
         try { BindCore(declarations); }
@@ -1081,13 +1087,18 @@ public sealed class DslBinder
                 return cached;
             }
             profile.Count("WorldMembersCacheMiss");
-            var members = new List<ISymbol>();
-            for (INamedTypeSymbol? t = world; t != null; t = t.BaseType)
-                foreach (var member in profile.MeasureEnumerable("Roslyn.GetMembers", string.IsNullOrEmpty(name) ? t.GetMembers() : t.GetMembers(name)))
-                    if (Accessible(member))
-                        members.Add(member);
-            worldMembersByName[name] = members;
-            return members;
+            IReadOnlyList<ISymbol> Resolve()
+            {
+                var members = new List<ISymbol>();
+                for (INamedTypeSymbol? t = world; t != null; t = t.BaseType)
+                    foreach (var member in profile.MeasureEnumerable("Roslyn.GetMembers", string.IsNullOrEmpty(name) ? t.GetMembers() : t.GetMembers(name)))
+                        if (Accessible(member))
+                            members.Add(member);
+                return members.ToArray();
+            }
+            var resolved = sharedWorldResolution?.Members(name, Resolve) ?? Resolve();
+            worldMembersByName[name] = resolved;
+            return resolved;
         }
     }
     private bool Accessible(ISymbol member)
@@ -1095,7 +1106,8 @@ public sealed class DslBinder
         lock (accessibilityGate)
         {
             if (accessibilityBySymbol.TryGetValue(member, out var cached)) return cached;
-            var result = profile.Measure("Accessible", () => !SegusumGeneratedSource.IsGenerated(member) && profile.Measure("Roslyn.IsSymbolAccessibleWithin", () => compilation.IsSymbolAccessibleWithin(member, world, world)));
+            bool Resolve() => profile.Measure("Accessible", () => !SegusumGeneratedSource.IsGenerated(member) && profile.Measure("Roslyn.IsSymbolAccessibleWithin", () => compilation.IsSymbolAccessibleWithin(member, world, world)));
+            var result = sharedWorldResolution?.Accessible(member, Resolve) ?? Resolve();
             accessibilityBySymbol[member] = result;
             return result;
         }
@@ -1108,8 +1120,9 @@ public sealed class DslBinder
             return cached;
         }
         profile.Count("Accessible(receiver) cache miss");
-        var result = Accessible(member) &&
+        bool Resolve() => Accessible(member) &&
             (member.DeclaredAccessibility is not (Accessibility.Protected or Accessibility.ProtectedAndInternal or Accessibility.ProtectedOrInternal) || IsSameOrDerived(receiverType, world));
+        var result = sharedWorldResolution?.Accessible(member, receiverType, Resolve) ?? Resolve();
         if (!accessibilityByReceiver.TryGetValue(member, out byType)) accessibilityByReceiver[member] = byType = new Dictionary<ITypeSymbol, bool>(SymbolEqualityComparer.Default);
         byType[receiverType] = result;
         return result;
@@ -1130,7 +1143,8 @@ public sealed class DslBinder
             return profile.MeasureEnumerable("MembersOf", cached);
         }
         profile.Count("MembersOf cache miss");
-        var members = MembersOfCore(type, name).ToArray();
+        IReadOnlyList<ISymbol> Resolve() => MembersOfCore(type, name).ToArray();
+        var members = semanticIndexes?.ReceiverMembers(type, key, Resolve) ?? Resolve();
         if (!membersByReceiverType.TryGetValue(type, out byName)) membersByReceiverType[type] = byName = new Dictionary<string, IReadOnlyList<ISymbol>>(StringComparer.Ordinal);
         byName[key] = members;
         return profile.MeasureEnumerable("MembersOf", members);
@@ -1244,7 +1258,18 @@ public sealed class DslBinder
         foreach (var nested in type.GetTypeMembers()) VisitType(nested);
     }
     private INamedTypeSymbol? GetTypeByMetadataName(string metadataName)
-        => profile.Measure("Roslyn.GetTypeByMetadataName", () => compilation.GetTypeByMetadataName(metadataName));
+    {
+        if (metadataTypesByName.TryGetValue(metadataName, out var cached))
+        {
+            profile.Count("MetadataType cache hit");
+            return cached;
+        }
+        profile.Count("MetadataType cache miss");
+        INamedTypeSymbol? Resolve() => profile.Measure("Roslyn.GetTypeByMetadataName", () => compilation.GetTypeByMetadataName(metadataName));
+        var result = semanticIndexes == null ? Resolve() : semanticIndexes.MetadataType(metadataName, Resolve);
+        metadataTypesByName[metadataName] = result;
+        return result;
+    }
     private SemanticModel GetSemanticModel(SyntaxTree tree)
         => profile.Measure("Roslyn.GetSemanticModel", () => compilation.GetSemanticModel(tree));
     private SyntaxNode GetRoot(SyntaxTree tree)

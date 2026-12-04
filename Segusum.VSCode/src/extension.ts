@@ -143,7 +143,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   status.text = 'Segusum: Idle'; status.show();
   context.subscriptions.push(output, status);
-  log('Segusum DSL 0.1.7 — concurrent semantic snapshots');
+  log('Segusum DSL 0.1.8 — shared C# resolution cache');
   const prewarm = (document: vscode.TextDocument) => {
     if (document.languageId === 'segusum') void clientFor(context, document);
   };

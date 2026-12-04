@@ -44,7 +44,7 @@ const git = (cwd, ...params) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 const report = { project, host, segusumCommit: git(repo, 'rev-parse', 'HEAD'), litgirCommit: git(root, 'rev-parse', 'HEAD'),
-  calls: [], checks: [], stderr: '', invalidation: {}, concurrency: {} };
+  calls: [], checks: [], stderr: '', invalidation: {}, concurrency: {}, bindingCache: {} };
 const child = spawn('dotnet', [host, '--lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
 let buffer = Buffer.alloc(0), nextId = 1, fatal;
 const pending = new Map();
@@ -331,6 +331,31 @@ try {
     check('references and versioned rename remain coherent after cancellation');
   }
 
+  if (args.includes('--binding-cache')) {
+    // All these revisions change only a trailing comment. They force new
+    // semantic work while keeping C# identities and completion names stable.
+    const baseVersion = (args.includes('--disk-fixtures') ? 6 : 2) +
+      (args.includes('--concurrency') ? 3 : 0);
+    const expected = await request('textDocument/completion', query);
+    const iterations = [];
+    for (let i = 1; i <= 3; i++) {
+      const current = movedA + '\n// tranche 6 binding cache revision ' + i + '\n';
+      change(fixtureA, baseVersion + i, current);
+      const position = at(fixtureA, current, edited);
+      const start = performance.now();
+      const names = await request('textDocument/completion', position);
+      const elapsed = performance.now() - start;
+      assert.deepEqual(names, expected);
+      iterations.push({ completionMs: elapsed, count: names.length });
+      assert.deepEqual(await request('textDocument/definition', position), moved);
+      const refs = await request('textDocument/references', { ...position, context: { includeDeclaration: true } });
+      assert.deepEqual(refs, references);
+    }
+    report.bindingCache.iterations = iterations;
+    report.bindingCache.medianCompletionMs = iterations.map(x => x.completionMs).sort((a,b) => a-b)[1];
+    check('completion and references remain identical across three fresh semantic snapshots');
+  }
+
   close(fixtureB);
   const gone = await request('textDocument/definition', query);
   assert.equal(gone, null);
@@ -358,6 +383,13 @@ try {
   if (args.includes('--concurrency')) {
     report.concurrency.fastLaneWhileSemanticActive = countLog(/lspQuery lane=fast[^\r\n]*activeSemantic=[1-9]\d*/g);
     assert.ok(report.concurrency.fastLaneWhileSemanticActive >= 1, 'Expected fast lane to run concurrently');
+  }
+  if (args.includes('--binding-cache')) {
+    report.bindingCache.generatedCompilation = [...report.stderr.matchAll(/generatedSegusumTrees=(\d+) mikeHelper=(True|False)/g)]
+      .map(x => ({ generatedTrees: Number(x[1]), mikeHelper: x[2] === 'True' }));
+    report.bindingCache.binderProfiles = report.stderr.split(/\r?\n/).filter(x => x.startsWith('semanticWorkspace phase=binderBind '));
+    if (report.bindingCache.generatedCompilation.some(x => x.generatedTrees === 0))
+      console.warn('Generator output missing from Roslyn compilation; benchmark comparability needs investigation.');
   }
   report.passed = true;
   console.log('LSP smoke test passed (' + report.checks.length + ' checks)');

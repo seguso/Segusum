@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: binding cache Litgir (tranche 6)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "node Segusum.VSCode/test/lspProtocol.test.mjs --build --disk-fixtures --concurrency --binding-cache",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: concurrent semantic snapshots Litgir (tranche 5)",
             "type": "node-terminal",
             "request": "launch",
