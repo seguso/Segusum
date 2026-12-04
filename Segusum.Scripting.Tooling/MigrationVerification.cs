@@ -1352,7 +1352,11 @@ public static class MigrationVerifier
         {
             switch (statement)
             {
-                case DialogueStatement dialogue: operations.Add("dial:" + dialogue.Character + ":" + ExpressionText(dialogue.Text)); strings.Add(StringValue(dialogue.Text) ?? ""); break;
+                case DialogueStatement dialogue:
+                    var dialogueText = StringValue(dialogue.Text) ?? "";
+                    operations.Add("dial:" + dialogue.Character + ":" + dialogueText);
+                    strings.Add(dialogueText);
+                    break;
                 case NarStatement nar: operations.Add("narration-call:narText(s=" + QuoteCanonicalString(DslLiteralTextCanonical(nar.Text)) + ")"); strings.Add(DslLiteralTextCanonical(nar.Text)); break;
                 case NarRoomStatement narRoom: operations.Add("narration-call:narRoom(s=" + QuoteCanonicalString(DslLiteralTextCanonical(narRoom.Text)) + ")"); strings.Add(DslLiteralTextCanonical(narRoom.Text)); break;
                 case NarImgStatement narImg: operations.Add("narration-call:narImg(s=" + QuoteCanonicalString(DslLiteralTextCanonical(narImg.Text)) + ")"); strings.Add(DslLiteralTextCanonical(narImg.Text)); break;
@@ -1373,7 +1377,7 @@ public static class MigrationVerifier
                     break;
                 case AddCycleElementStatement: break;
                 case IfStatement conditional:
-                    operations.Add("if:" + string.Join("|", conditional.Branches.Select(x => CanonicalCondition(ExpressionText(x.Condition) ?? ""))));
+                    operations.Add("if:" + string.Join("|", conditional.Branches.Select(x => CanonicalDslCondition(x.Condition))));
                     foreach (var branch in conditional.Branches) CollectBeforeRoomChange(branch.Body, operations, strings);
                     if (conditional.ElseBody != null) CollectBeforeRoomChange(conditional.ElseBody, operations, strings);
                     break;
@@ -1454,7 +1458,21 @@ public static class MigrationVerifier
     }
 
     private static string CanonicalCondition(string condition)
-        => CanonicalCSharpExpression(condition) ?? "";
+    {
+        var parsed = SyntaxFactory.ParseExpression(condition);
+        if (!parsed.ContainsDiagnostics)
+        {
+            while (parsed is ParenthesizedExpressionSyntax grouped) parsed = grouped.Expression;
+            condition = parsed.ToString();
+        }
+        return CanonicalCSharpExpression(condition) ?? "";
+    }
+
+    private static string CanonicalDslCondition(DslExpression expression)
+    {
+        while (expression is ParenthesizedExpression grouped) expression = grouped.Expression;
+        return CanonicalCondition(ExpressionText(expression) ?? "");
+    }
 
     private static void CollectDslNamedCutscenes(IEnumerable<DslStatement> statements, string path, List<NamedCutsceneFingerprint> result)
     {

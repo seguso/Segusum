@@ -885,8 +885,8 @@ public sealed class GeneratorTests
         var generated = Generated(result);
         Assert.True(generated.Contains("e.canChangeRoom=false;", StringComparison.Ordinal), generated);
         Assert.Contains("fromToSegment.contains(roomA)", generated);
-        Assert.Contains("fullPath.locations.First()", generated);
-        Assert.Contains("!curCutScene().isEmpty()", generated);
+        Assert.Contains("System.Linq.Enumerable.First(fullPath.locations)", generated);
+        Assert.Contains("!global::Seg.Utils.isEmpty(curCutScene())", generated);
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1155,7 +1155,8 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     public void CycleElementIdGeneratesOneExactPropertyAndUsesIt()
     {
         var result = Run("var cyc = new-cycle\nadd cyc xww7\nend\nadd cyc xww7\nend");
-        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
+        Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("Duplicate CycleElementId declaration", StringComparison.Ordinal));
+        Assert.Empty(result.GeneratedSources);
 
         var valid = Run("var cyc = new-cycle\nadd cyc xww7\nend\nnext cyc");
         AssertGeneratedCompilationSucceeds(valid);
@@ -1339,7 +1340,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     {
         var result = Run("def main:\n var rooms = [\n  roomA,\n  roomB\n ]\n if (rooms.Contains roomA):\n  var found = true\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
-        Assert.Contains("new System.Collections.Generic.List<Room>() { roomA, roomB }", Generated(result));
+        Assert.Contains("new Room[] { roomA, roomB }", Generated(result));
         Assert.Contains("System.Linq.Enumerable.Contains(rooms, roomA)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
@@ -1349,8 +1350,8 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     {
         var result = Run("def main:\n var numbers = [1, 2, 3]\n var words = [\"a\", \"b\"]\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
-        Assert.Contains("new System.Collections.Generic.List<int>() { 1, 2, 3 }", Generated(result));
-        Assert.Contains("new System.Collections.Generic.List<string>() { \"a\", \"b\" }", Generated(result));
+        Assert.Contains("new int[] { 1, 2, 3 }", Generated(result));
+        Assert.Contains("new string[] { \"a\", \"b\" }", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
 
@@ -1393,13 +1394,16 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     }
 
     [Theory]
-    [InlineData("public CycleElemId xww7 { get; set; };")]
-    [InlineData("public CycleElemId xww7;")]
-    public void CycleElementIdCollidesWithExistingWorldMember(string member)
+    [InlineData("public CycleElemId xww7 { get; set; } = new();")]
+    [InlineData("public CycleElemId xww7 = new();")]
+    public void CycleElementIdReusesExistingWorldMemberWithoutRedeclaringIt(string member)
     {
         var result = Run("var cyc = new-cycle\nadd cyc xww7\nend", member);
-        Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("collides with an existing World member"));
-        Assert.Empty(result.GeneratedSources);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
+        var generated = Generated(result);
+        Assert.DoesNotContain("CycleElemId xww7", generated, StringComparison.Ordinal);
+        Assert.Contains("addToCycle(xww7", generated, StringComparison.Ordinal);
+        AssertGeneratedCompilationSucceeds(result);
     }
 
     [Fact]
@@ -1553,10 +1557,14 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     }
 
     [Fact]
-    public void NamedCutsceneIdCollidingWithCSharpMemberIsDiagnostic()
+    public void NamedCutsceneIdReusesExistingCSharpMemberWithoutRedeclaringIt()
     {
         var result = Run("use thing here:\n    named-cutscene ncsTest \"Titolo\" curRoom thing:\n    end\nend", "public LogicObj thing = null!; public NamedCutSceneId ncsTest = new();");
-        Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("collides with an existing World member", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
+        var generated = Generated(result);
+        Assert.DoesNotContain("NamedCutSceneId ncsTest", generated, StringComparison.Ordinal);
+        Assert.Contains("namedCutScene(ncsTest", generated, StringComparison.Ordinal);
+        AssertGeneratedCompilationSucceeds(result);
     }
 
     [Fact]
