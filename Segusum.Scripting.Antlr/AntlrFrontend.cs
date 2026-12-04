@@ -103,6 +103,23 @@ public static class AntlrFrontend
         ["?"] = SegGrammarParser.QUESTION,
     };
 
+    internal static int TokenType(DslToken token) => token.Kind switch
+            {
+                DslTokenKind.EndOfFile => TokenConstants.EOF,
+                DslTokenKind.String => SegGrammarParser.STRING,
+                DslTokenKind.Number => SegGrammarParser.NUMBER,
+                _ => Vocabulary.TryGetValue(token.Text, out int type) ? type :
+                    token.Kind == DslTokenKind.Identifier ? SegGrammarParser.ID : SegGrammarParser.OTHER
+            };
+
+    internal static CommonToken Adapt(DslToken token, int kind) => new CommonToken(kind, token.Text)
+    {
+        StartIndex = token.Span.Start,
+        StopIndex = token.Span.Start + token.Span.Length - 1,
+        Line = token.Span.Line,
+        Column = token.Span.Column - 1
+    };
+
     public sealed record SyntaxIssue(int Line, int Column, int Offset, string Token, string Message);
     public sealed record ParseResult(SegGrammarParser.DocumentContext Tree,
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
@@ -118,28 +135,8 @@ public static class AntlrFrontend
         var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
         var tokens = DslLexer.Lex(source, lexerDiagnostics, cancellationToken);
-        var adapted = new List<IToken>(tokens.Count);
-        foreach (var token in tokens)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var kind = token.Kind switch
-            {
-                DslTokenKind.EndOfFile => TokenConstants.EOF,
-                DslTokenKind.String => SegGrammarParser.STRING,
-                DslTokenKind.Number => SegGrammarParser.NUMBER,
-                _ => Vocabulary.TryGetValue(token.Text, out int type) ? type :
-                    token.Kind == DslTokenKind.Identifier ? SegGrammarParser.ID : SegGrammarParser.OTHER
-            };
-            adapted.Add(new CommonToken(kind, token.Text)
-            {
-                StartIndex = token.Span.Start,
-                StopIndex = token.Span.Start + token.Span.Length - 1,
-                Line = token.Span.Line,
-                Column = token.Span.Column - 1
-            });
-        }
-        int originalTokenCount = adapted.Count;
-        adapted = LogicalTokenFramer.Frame(source, adapted, cancellationToken, profile);
+        int originalTokenCount = tokens.Count;
+        var adapted = LogicalTokenFramer.Frame(source, tokens, cancellationToken, profile);
         int rawPayloadCount = adapted.Count(t => t.Type == SegGrammarParser.RAW_TEXT);
         lexTimer.Stop();
         var budget = attemptBudget ?? TimeSpan.FromSeconds(8);

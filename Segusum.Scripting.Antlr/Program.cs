@@ -21,8 +21,8 @@ var reportPath = Path.GetFullPath(Option("--report") ?? Path.Combine(Path.GetTem
 var root = Path.GetFullPath(Option("--root") ??
     new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
-// LL directly avoids paying for a known SLL failure before a full parse.
-var mode = Option("--mode") ?? "ll";
+// SLL with LL fallback is the best aggregate result so far.
+var mode = Option("--mode") ?? "sll-ll";
 if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
 var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
 if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
@@ -405,7 +405,7 @@ bool warmComplete = warmRuns > 0 && realFiles.Length > 0 &&
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-7d-correctness-and-warm-benchmark", mode, budgetMs, hardLimitMs, warmRuns,
+    phase = "tranche-7e-fused-token-adaptation", mode, budgetMs, hardLimitMs, warmRuns,
     isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
     warmupRunsPerParser = 2, antlrBuildsAst = false, legacyBuildsAst = true,
     totalMs = timer.Elapsed.TotalMilliseconds,

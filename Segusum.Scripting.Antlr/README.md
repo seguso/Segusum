@@ -134,3 +134,16 @@ The default hard deadline remains 22 seconds per worker including all
 repetitions. ANTLR does not yet build Syntax.cs ASTs: even comparable
 parse-tree latency is only a feasibility result, not a final migration
 decision. Do not compare failed syntax runs as successful parsing.
+
+## Tranche 7e: fused token adaptation
+
+The SLL/LL benchmark passed all 14 cases; four real files used SLL directly,
+three fell back to LL. Warm corpus sum of medians was 259.7 ms vs 138.9 ms
+legacy; lex/adapt accounted for 145.5 ms. Default to SLL/LL again.
+The framer now consumes the original DslToken list directly and allocates
+CommonToken only for retained tokens and synthetic boundaries/payloads.
+Discarded raw words no longer require a dictionary lookup or ANTLR object.
+The original lexer and grammar are unchanged; this is not yet a replacement
+lexer. Compare counts, diagnostics, timings and allocations with 7d.
+The AST listener experiment is intentionally deferred until this independent
+change has been measured. No production integration.
