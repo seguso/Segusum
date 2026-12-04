@@ -13,7 +13,8 @@ internal static class ExplicitCallProbe
 {
     private sealed record Fixture(string Name, string Source, bool Valid, string[] Calls);
     private sealed record Outcome(string Name, bool ExpectedValid, bool Accepted,
-        string[] ExpectedCalls, string[] ActualCalls, string[] Diagnostics, double ParseMs, bool Passed);
+        string[] ExpectedCalls, string[] ActualCalls, string[] Diagnostics, double ParseMs, bool Passed,
+        string? Exception = null);
     private sealed class Errors(List<string> messages) : BaseErrorListener
     {
         public override void SyntaxError(TextWriter output, IRecognizer recognizer, IToken offendingSymbol,
@@ -28,16 +29,23 @@ internal static class ExplicitCallProbe
     {
         var fixtures = new[]
         {
-            Example("nested", "(f x y (g z))", true, "f", "g"),
+            Example("nested", "f x y (g z)", true, "f", "g"),
+            Example("parenthesized-root-optional", "(f x y (g z))", true, "f", "g"),
+            Example("root-two-arguments", "changeRoom f r", true, "changeRoom"),
+            Example("root-nested-call", "changeRoom (f r)", true, "changeRoom", "f"),
+            Example("root-nested-zero", "changeRoom (f)", true, "changeRoom", "f"),
             Example("nested-receiver", "var a = ((getActor).hasObject x)", true, "(getActor).hasObject", "getActor"),
             Example("zero-and-property", "var a = (getCurrentRoom)\nvar b = actor.name\nvar c = (actor.getCurrentRoom)", true,
                 "getCurrentRoom", "actor.getCurrentRoom"),
-            Example("zero-statement", "(refresh)", true, "refresh"),
-            Example("zero-member-statement", "(actor.refresh)", true, "actor.refresh"),
-            Example("named", "var a = (f flag=true value=(g z))\n(f flag=false)", true, "f", "g", "f"),
+            Example("zero-statement", "refresh ()", true, "refresh"),
+            Example("zero-member-statement", "actor.refresh ()", true, "actor.refresh"),
+            Example("parenthesized-zero-root-optional", "(refresh)", true, "refresh"),
+            Example("root-member", "actor.hasObject x", true, "actor.hasObject"),
+            Example("named", "var a = (f flag=true value=(g z))\nf flag=false", true, "f", "g", "f"),
+            Example("root-named-and-nested", "f flag=true value=(g z)", true, "f", "g"),
             Example("assignment", "x = (f flag=true)\nactor.flag = false\nx += 1", true, "f"),
             Example("arithmetic-grouping", "var a = (x + y) * 2\nvar b = (f (x + y))", true, "f"),
-            Example("boolean", "if (f x) and not (actor.hasObject y):\n    (changeRoom nextRoom)\nend", true,
+            Example("boolean", "if (f x) and not (actor.hasObject y):\n    changeRoom nextRoom\nend", true,
                 "f", "actor.hasObject", "changeRoom"),
             Example("query-property", "var a = [from things x where (x.isHere) select x]", true),
             Example("query-call", "var a = [from things x where ((actor.hasObject x)) select (f x)]", true,
@@ -48,7 +56,10 @@ internal static class ExplicitCallProbe
             Example("domain-operator", "var a = eventId was-seen-at-least-once", true),
             Example("old-bare-call", "var a = f x", false),
             Example("old-bare-member-call", "var a = actor.hasObject x", false),
-            Example("old-statement-call", "f x", false),
+            Example("root-statement-call", "f x", true, "f"),
+            Example("root-zero-with-extra-argument", "f () x", false),
+            Example("nested-empty-argument-list", "var a = (f ())", false),
+            Example("root-old-named-colon", "f x flag: true", false),
             Example("old-zero-statement", "refresh", false),
             Example("old-member-statement", "actor.refresh", false),
             Example("old-named-colon", "(f flag: true)", false),
@@ -71,31 +82,46 @@ internal static class ExplicitCallProbe
             var diagnostics = lexerDiagnostics.Select(d => d.Message).ToList();
             var stream = new CommonTokenStream(new ListTokenSource(framed, source.Path));
             var parser = new ExplicitCallsParser(stream);
+            parser.ErrorHandler = new FramedTokenErrorStrategy();
             parser.Interpreter.PredictionMode = PredictionMode.LL;
             parser.RemoveErrorListeners();
             parser.AddErrorListener(new Errors(diagnostics));
             var started = Stopwatch.GetTimestamp();
-            var tree = parser.document();
-            double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var calls = new List<string>();
-            void Walk(IParseTree node)
+            string? exception = null;
+            try
             {
-                if (node is ExplicitCallsParser.InvocationContext invocation)
-                    calls.Add(invocation.callTarget()?.GetText() ?? "");
-                for (int i = 0; i < node.ChildCount; i++) Walk(node.GetChild(i));
+                var tree = parser.document();
+                void Walk(IParseTree node)
+                {
+                    if (node is ExplicitCallsParser.InvocationContext invocation)
+                        calls.Add(invocation.callTarget()?.GetText() ?? "");
+                    else if (node is ExplicitCallsParser.RootInvocationContext root)
+                        calls.Add(root.rootCallTarget()?.GetText() ?? "");
+                    for (int i = 0; i < node.ChildCount; i++) Walk(node.GetChild(i));
+                }
+                Walk(tree);
             }
-            Walk(tree);
-            bool accepted = diagnostics.Count == 0;
-            bool passed = accepted == fixture.Valid && (!accepted || fixture.Calls.SequenceEqual(calls));
+            catch (Exception ex)
+            {
+                // Unexpected implementation errors must never count as a
+                // successful rejection, but the remaining tests must run.
+                exception = ex.ToString();
+                Console.WriteLine(exception);
+            }
+            double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            bool accepted = exception == null && diagnostics.Count == 0;
+            bool passed = exception == null && accepted == fixture.Valid &&
+                (!accepted || fixture.Calls.SequenceEqual(calls));
             results.Add(new(fixture.Name, fixture.Valid, accepted, fixture.Calls, calls.ToArray(),
-                diagnostics.ToArray(), elapsed, passed));
+                diagnostics.ToArray(), elapsed, passed, exception));
             Console.WriteLine($"{(passed ? "PASS" : "FAIL")} {fixture.Name}: {string.Join(", ", calls)}");
             if (!passed) foreach (var diagnostic in diagnostics) Console.WriteLine(diagnostic);
         }
         bool success = results.All(r => r.Passed);
         File.WriteAllText(reportPath, JsonSerializer.Serialize(new
         {
-            phase = "tranche-8f-explicit-call-syntax-probe",
+            phase = "tranche-8f2-root-call-syntax-probe",
             syntaxOnly = true, passed = success, total = results.Count, failures = results.Count(r => !r.Passed),
             files = results
         }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));

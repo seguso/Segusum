@@ -67,6 +67,7 @@ commonStatement
     | (NAR | NAR_ROOM) COLON? RAW_TEXT NL
     | NAR_IMG simpleAtom (SIZE word | SHOW_IN_TEXT)* COLON RAW_TEXT NL
     | invocation NL
+    | rootInvocation NL
     | statementName genericTail NL
     ;
 ifStatement : IF expression COLON NL body (ELIF expression COLON NL body)* (ELSE COLON NL body)? END NL ;
@@ -81,7 +82,7 @@ simpleAtom : STRING | NUMBER | word ;
 
 // No optional newlines in expressions: the framing pass resolves line
 // continuations and whitespace inside list/parenthesis delimiters.
-// Every function invocation is delimited. Bare names/members are values.
+// Calls inside expressions are delimited. Bare names/members are values.
 // A parenthesized lone name/member is a zero-argument invocation.
 expression : orExpr ;
 orExpr : andExpr (OR andExpr)* ;
@@ -105,6 +106,10 @@ atom
     ;
 groupedExpression : LPAREN expression RPAREN ;
 invocation : LPAREN callTarget callArgument* RPAREN ;
+// A standalone statement has a known end (NL). No surrounding parentheses
+// are necessary. Empty () denotes zero arguments, never a positional value.
+rootInvocation : rootCallTarget (LPAREN RPAREN | callArgument+) ;
+rootCallTarget : statementName memberSuffix* ;
 callTarget
     : expressionName memberSuffix*
     | THIS memberSuffix+

@@ -185,7 +185,7 @@ public static class AntlrFrontend
             parser.RemoveErrorListeners();
             parser.AddErrorListener(new ErrorCollector(syntaxDiagnostics));
             if (detailedProfile && simulator != null) parser.AddErrorListener(new ConflictCollector(simulator));
-            if (sll) parser.ErrorHandler = new BailErrorStrategy();
+            parser.ErrorHandler = sll ? new BailErrorStrategy() : new FramedTokenErrorStrategy();
             // The listener is attempt-local: discard partial SLL reductions.
             var listener = streamStructure ? new StructureListener() : null;
             if (listener != null)
