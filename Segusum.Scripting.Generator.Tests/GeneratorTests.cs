@@ -64,7 +64,7 @@ public sealed class GeneratorTests
     [Fact]
     public void CyclePredicateCanReferenceLaterSiblingId()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc first when noneOfThemWasSeenRecently 5 first second\nend\nadd cyc second\nend", "public CycleElemId first = new(); public CycleElemId second = new(); public bool noneOfThemWasSeenRecently(double n, params object[] x) => true;");
+        var result = Run("var cyc = new-cycle\nadd cyc first when (noneOfThemWasSeenRecently 5 first second)\nend\nadd cyc second\nend", "public CycleElemId first = new(); public CycleElemId second = new(); public bool noneOfThemWasSeenRecently(double n, params object[] x) => true;");
         Assert.DoesNotContain(result.Diagnostics, x => x.Id == "SEGDSL313" && x.GetMessage().Contains("logical operand", StringComparison.Ordinal));
         Assert.DoesNotContain(result.Diagnostics, x => x.GetMessage().Contains("incompatible", StringComparison.Ordinal));
     }
@@ -93,7 +93,7 @@ public sealed class GeneratorTests
     [Fact]
     public void CycleElementReferencesDoNotDeclareDuplicates()
     {
-        var result = Run("def main ret bool:\n    var cyc = new-cycle\n    add cyc cidShared\n        when wasSeenAtLeastOnce cidShared\n    end\n    ret wasSeenAtLeastOnce cidShared\nend");
+        var result = Run("def main ret bool:\n    var cyc = new-cycle\n    add cyc cidShared\n        when (wasSeenAtLeastOnce cidShared)\n    end\n    ret (wasSeenAtLeastOnce cidShared)\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
     }
 
@@ -141,7 +141,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ConsecutiveAddsMayOmitOnlyTheIntermediateEnd()
     {
-        var parsed = DslParser.Parse(new DslSource("consecutive-adds.seg", "world game\ndef main:\n    var cyc = new-cycle\n    add cyc first\n    foo\n    add cyc second\n    bar\n    end\nend\n"));
+        var parsed = DslParser.Parse(new DslSource("consecutive-adds.seg", "world game\ndef main:\n    var cyc = new-cycle\n    add cyc first\n    foo ()\n    add cyc second\n    bar ()\n    end\nend\n"));
         Assert.DoesNotContain(parsed.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
     }
 
@@ -155,7 +155,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ListComprehensionParsesWithFilterAndProjection()
     {
-        var parsed = DslParser.Parse(new DslSource("list-comprehension.seg", "world game\ndef main:\n    var filtered = [from items q where q.ready select q.target]\nend\n"));
+        var parsed = DslParser.Parse(new DslSource("list-comprehension.seg", "world game\ndef main:\n    var filtered = [from items q where (q.ready) select q.target]\nend\n"));
         Assert.DoesNotContain(parsed.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         Assert.Contains(parsed.Document.Declarations.OfType<FunctionDeclaration>().Single().Body, x => x is VariableDeclaration);
     }
@@ -163,7 +163,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ListComprehensionBindsAndGeneratesWhereSelectArray()
     {
-        var result = Run("def main:\n    var filtered = [from items q where q.ready select q.target]\nend", "public Item[] items = null!; public sealed class Item { public bool ready => true; public LogicObj target = null!; }");
+        var result = Run("def main:\n    var filtered = [from items q where (q.ready) select q.target]\nend", "public Item[] items = null!; public sealed class Item { public bool ready => true; public LogicObj target = null!; }");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         Assert.Contains("System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(items", Generated(result), StringComparison.Ordinal);
     }
@@ -179,7 +179,7 @@ public sealed class GeneratorTests
     [Fact]
     public void RoomChangedContextResolvesThreeLevelMemberChains()
     {
-        var result = Run("room-changed roomA:\n    if isEvenRandomInput i.randomInputs.rnd2:\n        ret\n    end\nend", "public Room roomA = null!; public bool isEvenRandomInput(int value) => true;");
+        var result = Run("room-changed roomA:\n    if (isEvenRandomInput i.randomInputs.rnd2):\n        ret\n    end\nend", "public Room roomA = null!; public bool isEvenRandomInput(int value) => true;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         Assert.Contains("isEvenRandomInput(i.randomInputs.rnd2)", Generated(result), StringComparison.Ordinal);
         AssertGeneratedCompilationSucceeds(result);
@@ -216,7 +216,7 @@ public sealed class GeneratorTests
     [Fact]
     public void StaticCallReceiversArePreservedInGeneratedCSharp()
     {
-        var result = Run("def main:\n    Debug.Assert (ready)\n    CycleMemory.wouldSaySomethingNewAndImportant cyc this cid\nend", "public bool ready; public Cycle cyc = null!; public CycleElemId cid = null!;");
+        var result = Run("def main:\n    Debug.Assert ready\n    CycleMemory.wouldSaySomethingNewAndImportant cyc this cid\nend", "public bool ready; public Cycle cyc = null!; public CycleElemId cid = null!;");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
@@ -228,7 +228,7 @@ public sealed class GeneratorTests
     [Fact]
     public void CyclePredicateAndBodyGenerateAsValidCSharp()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc first when guard and other\n    Debug.Assert ready\nend", "public CycleElemId first = null!; public bool guard; public bool other; public bool ready;");
+        var result = Run("var cyc = new-cycle\nadd cyc first when (guard and other)\n    Debug.Assert ready\nend", "public CycleElemId first = null!; public bool guard; public bool other; public bool ready;");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         AssertGeneratedCompilationSucceeds(result);
@@ -283,14 +283,14 @@ public sealed class GeneratorTests
     [Fact]
     public void ApplicationParsingIsLeftAssociativeAndParenthesizedCallsNest()
     {
-        var result = Run("def direct ret bool:\n    ret foo a b\nend\ndef nested ret bool:\n    ret foo (bar a) b\nend\ndef deeplyNested ret bool:\n    ret foo (bar (baz a)) b\nend\ndef infix ret bool:\n    ret foo a b and c\nend\ndef groupedInfix ret bool:\n    ret foo a (b and c)\nend", "public bool a; public bool b; public bool c; public bool foo(bool x, bool y) => x && y; public bool bar(bool x) => x; public bool baz(bool x) => x;");
+        var result = Run("def direct ret bool:\n    ret (foo a b)\nend\ndef nested ret bool:\n    ret (foo (bar a) b)\nend\ndef deeplyNested ret bool:\n    ret (foo (bar (baz a)) b)\nend\ndef infix ret bool:\n    ret ((foo a b) and c)\nend\ndef groupedInfix ret bool:\n    ret (foo a (b and c))\nend", "public bool a; public bool b; public bool c; public bool foo(bool x, bool y) => x && y; public bool bar(bool x) => x; public bool baz(bool x) => x;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);
         Assert.Contains("return foo(a, b);", generated, StringComparison.Ordinal);
-        Assert.Contains("return foo((bar(a)), b);", generated, StringComparison.Ordinal);
-        Assert.Contains("return foo((bar((baz(a)))), b);", generated, StringComparison.Ordinal);
-        Assert.Contains("return foo(a, b) && c;", generated, StringComparison.Ordinal);
-        Assert.Contains("return foo(a, b && c);", generated, StringComparison.Ordinal);
+        Assert.Contains("return foo(bar(a), b);", generated, StringComparison.Ordinal);
+        Assert.Contains("return foo(bar(baz(a)), b);", generated, StringComparison.Ordinal);
+        Assert.Contains("return (foo(a, b) && c);", generated, StringComparison.Ordinal);
+        Assert.Contains("return foo(a, (b && c));", generated, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -342,14 +342,14 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceRenamesDslFunctionBySemanticReferences()
     {
-        const string dslText = "world game\ndef helper ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret helper\nend\n";
+        const string dslText = "world game\ndef helper ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret (helper)\nend\n";
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
         references.Add(MetadataReference.CreateFromFile(typeof(Seg.WorldBase).Assembly.Location));
         var tree = CSharpSyntaxTree.ParseText("using Seg; namespace Demo { public partial class Pinco : WorldBase { public Pinco() : base(\"en\") { } } }", path: "World.cs");
         var compilation = CSharpCompilation.Create("ToolingDslTest", new[] { tree }, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.Pinco")!, new[] { new DslSource("Gameplay/Functions.seg", dslText) });
         Assert.DoesNotContain(workspace.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
-        var result = workspace.RenameSymbol("Gameplay/Functions.seg", 6, 10, "helperNuovo");
+        var result = workspace.RenameSymbol("Gameplay/Functions.seg", 6, 11, "helperNuovo");
         Assert.True(result.Succeeded, string.Join(Environment.NewLine, result.Diagnostics));
         Assert.Contains(result.Edits, x => x.Path == "Gameplay/Functions.seg" && x.NewText == "helperNuovo");
     }
@@ -357,7 +357,7 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceUsesOneIdentityForFunctionDeclarationAndReference()
     {
-        const string dslText = "world game\ndef helper ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret helper\nend\n";
+        const string dslText = "world game\ndef helper ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret (helper)\nend\n";
         var workspace = CreateSemanticWorkspace(dslText, "");
         var declarationOffset = dslText.IndexOf("helper", StringComparison.Ordinal);
         var referenceOffset = dslText.LastIndexOf("helper", StringComparison.Ordinal);
@@ -433,7 +433,7 @@ public sealed class GeneratorTests
     public void DefinitionWithMissingRequiredArgument(bool csharpTarget)
     {
         const string callerPath = "Gameplay/Caller.seg";
-        const string callerText = "world game\ndef caller:\n    target 1\n    target\nend\n";
+        const string callerText = "world game\ndef caller:\n    target 1\n    target ()\nend\n";
         var workspace = csharpTarget
             ? CreateSemanticWorkspace("public void target(int value) { }", (callerPath, callerText))
             : CreateSemanticWorkspace("", ("Gameplay/Definitions.seg", "world game\ndef target value: int:\nend\n"), (callerPath, callerText));
@@ -454,8 +454,8 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceRenamesDslFunctionAcrossFiles()
     {
-        var workspace = CreateSemanticWorkspace("", ("Gameplay/Definitions.seg", "world game\ndef helper ret bool:\n    ret true\nend\n"), ("Gameplay/Caller.seg", "world game\ndef caller ret bool:\n    ret helper\nend\n"));
-        const string callerText = "world game\ndef caller ret bool:\n    ret helper\nend\n";
+        var workspace = CreateSemanticWorkspace("", ("Gameplay/Definitions.seg", "world game\ndef helper ret bool:\n    ret true\nend\n"), ("Gameplay/Caller.seg", "world game\ndef caller ret bool:\n    ret (helper)\nend\n"));
+        const string callerText = "world game\ndef caller ret bool:\n    ret (helper)\nend\n";
         var offset = callerText.IndexOf("helper", StringComparison.Ordinal);
         var span = SourceSpan.From("Gameplay/Caller.seg", callerText, offset, "helper".Length);
         var definition = workspace.GetDefinition("Gameplay/Caller.seg", span.Line, span.Column);
@@ -490,7 +490,7 @@ public sealed class GeneratorTests
     public void SemanticWorkspaceProvidesDefinitionReferencesAndCompletions()
     {
         const string worldText = "using Seg; namespace Demo { public partial class Pinco : WorldBase { public Pinco() : base(\"en\") { } public Character olivia = null!; public bool helper() => true; } }";
-        const string dslText = "world game\ndef localHelper ret bool:\n    ret helper\nend\nuse olivia here:\n    if olivia.isHere:\n        olivia: Ciao\n    end\nend\n";
+        const string dslText = "world game\ndef localHelper ret bool:\n    ret (helper)\nend\nuse olivia here:\n    if olivia.isHere:\n        olivia: Ciao\n    end\nend\n";
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
         references.Add(MetadataReference.CreateFromFile(typeof(Seg.WorldBase).Assembly.Location));
         var tree = CSharpSyntaxTree.ParseText(worldText, path: "World.cs");
@@ -569,8 +569,8 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceResolvesDirtyDslDefinitionByCurrentTokenOffset()
     {
-        const string diskText = "world game\ndef creaCicloMikeNonRipete ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret creaCicloMikeNonRipete\nend\n";
-        const string dirtyText = "world game\n\n\n\ndef creaCicloMikeNonRipete ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret creaCicloMikeNonRipete\nend\n";
+        const string diskText = "world game\ndef creaCicloMikeNonRipete ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret (creaCicloMikeNonRipete)\nend\n";
+        const string dirtyText = "world game\n\n\n\ndef creaCicloMikeNonRipete ret bool:\n    ret true\nend\ndef caller ret bool:\n    ret (creaCicloMikeNonRipete)\nend\n";
         var workspace = CreateSemanticWorkspace(dirtyText, "public Character olivia = null!;");
         var referenceOffset = dirtyText.LastIndexOf("creaCicloMikeNonRipete", StringComparison.Ordinal);
         var reference = SourceSpan.From("Gameplay/Dirty.seg", dirtyText, referenceOffset, "creaCicloMikeNonRipete".Length);
@@ -596,7 +596,7 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceResolvesDirtyDslReferenceToCSharpMember()
     {
-        const string dirtyText = "world game\n\n\nuse olivia here:\n    if namedCutSceneIsSeen ncsMikeStalloneIlBenefattore:\n    end\nend\n";
+        const string dirtyText = "world game\n\n\nuse olivia here:\n    if (namedCutSceneIsSeen ncsMikeStalloneIlBenefattore):\n    end\nend\n";
         var workspace = CreateSemanticWorkspace(dirtyText, "public Character olivia = null!; public NamedCutSceneId ncsMikeStalloneIlBenefattore = new();");
         var offset = dirtyText.LastIndexOf("ncsMikeStalloneIlBenefattore", StringComparison.Ordinal);
         var reference = SourceSpan.From("Gameplay/Dirty.seg", dirtyText, offset, "ncsMikeStalloneIlBenefattore".Length);
@@ -610,7 +610,7 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceTreatsNamedCutsceneIdAsAnImplicitDslIdentity()
     {
-        const string dslText = "world game\nuse thing here:\n    named-cutscene ncsTest \"Titolo\" curRoom thing:\n        nar: Testo\n    end\nend\ndef seen ret bool:\n    ret namedCutSceneIsSeen ncsTest\nend\n";
+        const string dslText = "world game\nuse thing here:\n    named-cutscene ncsTest \"Titolo\" curRoom thing:\n        nar: Testo\n    end\nend\ndef seen ret bool:\n    ret (namedCutSceneIsSeen ncsTest)\nend\n";
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
         references.Add(MetadataReference.CreateFromFile(typeof(Seg.WorldBase).Assembly.Location));
         var tree = CSharpSyntaxTree.ParseText("using Seg; namespace Demo { public partial class Pinco : WorldBase { public Pinco() : base(\"en\") { } public LogicObj thing = null!; } }", path: "World.cs");
@@ -635,7 +635,7 @@ public sealed class GeneratorTests
     [Fact]
     public void SemanticWorkspaceNavigatesAndRenamesCycleElementIdsWithoutTouchingText()
     {
-        const string dslText = "world game\nafter-action-executed:\n    var cyc = new-cycle\n    add cyc oldId\n        nar: \"oldId\"\n    end\n    add cyc otherId\n    end\nend\ndef usesOldId ret bool:\n    ret oldId was-seen-at-least-once\nend\n// oldId must remain unchanged\n";
+        const string dslText = "world game\nafter-action-executed:\n    var cyc = new-cycle\n    add cyc oldId\n        nar: \"oldId\"\n    end\n    add cyc otherId\n    end\nend\ndef usesOldId ret bool:\n    ret (oldId was-seen-at-least-once)\nend\n// oldId must remain unchanged\n";
         var workspace = CreateSemanticWorkspace(dslText, "");
         var declarationOffset = dslText.IndexOf("oldId", StringComparison.Ordinal);
         var declarationSpan = SourceSpan.From("Gameplay/Dirty.seg", dslText, declarationOffset, "oldId".Length);
@@ -737,7 +737,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ImplicitInvocationAndRoomChangedAreEmitted()
     {
-        var result = Run("room-changed roomA:\n nar: Una stanza silenziosa.\nend\ndef check ret bool:\n ret helper\nend", "public Room roomA = null!; public bool helper() => true;");
+        var result = Run("room-changed roomA:\n nar: Una stanza silenziosa.\nend\ndef check ret bool:\n ret (helper)\nend", "public Room roomA = null!; public bool helper() => true;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("addRoomChangedHandler(roomA", generated);
@@ -787,7 +787,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ParameterizedDialogueEmitsTheExistingInstaArgument()
     {
-        var result = Run("use olivia here:\n olivia: \"{1}, ciao!\" insta: nome\nend", "public Character olivia = null!; public string nome() => \"Nome\";");
+        var result = Run("use olivia here:\n olivia: \"{1}, ciao!\" insta: (nome)\nend", "public Character olivia = null!; public string nome() => \"Nome\";");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("dial(olivia,\"{1}, ciao!\", insta: nome());", generated);
@@ -797,7 +797,7 @@ public sealed class GeneratorTests
     [Fact]
     public void ParameterizedDialogueRejectsAnUnmatchedPlaceholder()
     {
-        var result = Run("use olivia here:\n olivia: \"Ciao {2}\" insta: nome\nend", "public Character olivia = null!; public string nome() => \"Nome\";");
+        var result = Run("use olivia here:\n olivia: \"Ciao {2}\" insta: (nome)\nend", "public Character olivia = null!; public string nome() => \"Nome\";");
         Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("requires at least 2 insta arguments", StringComparison.Ordinal));
     }
 
@@ -821,7 +821,7 @@ public sealed class GeneratorTests
     [Fact]
     public void BeforeRoomChangeBindsContextAndEmitsRuntimeHookOverride()
     {
-        var result = Run("before-room-change:\n if from == roomA and to == roomB:\n  prevent-room-change\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
+        var result = Run("before-room-change:\n if (from == roomA and to == roomB):\n  prevent-room-change\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("protected override bool hasGeneratedBeforeRoomChange => true;", generated);
@@ -835,7 +835,7 @@ public sealed class GeneratorTests
     [Fact]
     public void AfterActionExecutedBindsNormalCutSceneAndActionContextMembers()
     {
-        var result = Run("after-action-executed:\n    if actionContext.WasPerformedOn(dracula) or actionContext.IsMove:\n        olivia.Aspect = null\n    end\n    if cs.Count > 0:\n        olivia.Aspect = null\n    end\nend", "public Character olivia = null!; public Character dracula = null!;");
+        var result = Run("after-action-executed:\n    if ((actionContext.WasPerformedOn dracula) or actionContext.IsMove):\n        olivia.Aspect = null\n    end\n    if (cs.Count > 0):\n        olivia.Aspect = null\n    end\nend", "public Character olivia = null!; public Character dracula = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("public override void after_action_executed(CutScene cs, ActionContext actionContext)", generated);
@@ -902,7 +902,7 @@ public sealed class GeneratorTests
     [Fact]
     public void MemberAccessAndNullAssignmentAreBound()
     {
-        var result = Run("def clear:\n olivia.Aspect = null\n olivia.removeFromWorld\nend", "public Character olivia = null!;");
+        var result = Run("def clear:\n olivia.Aspect = null\n olivia.removeFromWorld ()\nend", "public Character olivia = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("olivia.Aspect=null", Generated(result));
         Assert.Contains("olivia.removeFromWorld();", Generated(result));
@@ -960,7 +960,7 @@ public sealed class GeneratorTests
     [Fact]
     public void PrivateSamePartialAndInternalSameAssemblyRemainAccessible()
     {
-        var result = Run("def check ret bool:\n ret privateValue and internalValue\nend", "private bool privateValue; internal bool internalValue;");
+        var result = Run("def check ret bool:\n ret (privateValue and internalValue)\nend", "private bool privateValue; internal bool internalValue;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         AssertGeneratedCompilationSucceeds(result);
     }
@@ -970,8 +970,8 @@ world game
 combine travestitiDa with letiziaDeVille:
     phrase "travestiti da Letizia De Ville per farti vedere da Dracula"
     exp exDaDracula
-    if objectiveIsCurrent puFaiInModoCheDraculaTiAccolga:
-        if namedCutSceneIsSeen ncsLetteraDiDraculaAllaZiaEdwige:
+    if (objectiveIsCurrent puFaiInModoCheDraculaTiAccolga):
+        if (namedCutSceneIsSeen ncsLetteraDiDraculaAllaZiaEdwige):
             olivia: "Ho una grande idea, Camilla! Dracula vuole essere famoso! Allora mi travestirò da giornalista, così mi accoglierà!"
             camilla: "Cosa?"
             olivia: "Presto, Letizia! Si spogli! Mi servono dei vestiti da giornalista!"
@@ -981,7 +981,7 @@ combine travestitiDa with letiziaDeVille:
         else:
             olivia: "Non capisco che senso ha!"
         end
-    elif draculaAdessoETuoAmico:
+    elif (draculaAdessoETuoAmico):
         olivia: "Ho un'idea! Mi travesto da Letizia De Ville e mi faccio vedere da Dracula!"
         camilla: "Che dici, Olivia? Dracula crede già che tu sia una giornalista!"
         olivia: "Ah, già! È vero! Scusa, non stavo seguendo!"
@@ -1040,9 +1040,9 @@ end
 
 use mikeStallone for puAiutareLoScemoDiGuerra:
     exp exQualcunoRiceveraUnaBottaComeQuellaPrecedente
-    if namedCutSceneIsSeen ncsMikeStalloneIlBenefattore:
+    if (namedCutSceneIsSeen ncsMikeStalloneIlBenefattore):
         olivia: "Mike Stallone! Mi aiuti a far rinsavire lo scemo di guerra dandogli una botta in testa come quella che ha avuto in guerra?"
-        var cyc = creaCicloMikeNonRipete
+        var cyc = creaCicloMikeNonRipete ()
         next cyc
     else:
         makes-no-sense
@@ -1125,7 +1125,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void MultipleFilesForOneWorldShareDslScope()
     {
-        var result = RunWithWorldFiles("[SegusumWorld(\"game\")] public abstract partial class GameWorld : WorldBase { }", ("Mike.seg", "world game\ndef helper:\nend"), ("Dracula.seg", "world game\ndef main:\n helper\nend"));
+        var result = RunWithWorldFiles("[SegusumWorld(\"game\")] public abstract partial class GameWorld : WorldBase { }", ("Mike.seg", "world game\ndef helper:\nend"), ("Dracula.seg", "world game\ndef main:\n helper ()\nend"));
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "SEGDSL200");
         Assert.Contains("private void helper", Generated(result));
         Assert.Contains("private void main", Generated(result));
@@ -1216,7 +1216,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void GenericReturnTypeDoesNotExpandTheTypeIndex()
     {
-        var result = Run("def splittaInputEFaiLower e: TextHandlerInput ret List<string>:\n    var chosenTextTrim = e.chosenText.Trim.ToLower\n    ret splitAndTrim chosenTextTrim\nend", "private static System.Collections.Generic.List<string> splitAndTrim(string value) => new();");
+        var result = Run("def splittaInputEFaiLower e: TextHandlerInput ret List<string>:\n    var chosenTextTrim = (e.chosenText.Trim).ToLower ()\n    ret (splitAndTrim chosenTextTrim)\nend", "private static System.Collections.Generic.List<string> splitAndTrim(string value) => new();");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         Assert.Contains("System.Collections.Generic.List<string> splittaInputEFaiLower", Generated(result), StringComparison.Ordinal);
@@ -1235,7 +1235,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void ParamsRuntimeMethodAcceptsVariableDslArguments()
     {
-        var result = Run("def check ret bool:\n    ret noneOfThemWasSeenRecently 2 1 2\nend");
+        var result = Run("def check ret bool:\n    ret (noneOfThemWasSeenRecently 2 1 2)\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("noneOfThemWasSeenRecently(2, 1, 2)", Generated(result), StringComparison.Ordinal);
     }
@@ -1261,7 +1261,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void NamedKebabArgumentUsesTheRealParameterName()
     {
-        var result = Run("def main:\n helper nome-parametro: 1\nend");
+        var result = Run("def main:\n helper nome-parametro=1\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("helper(nomeParametro: 1)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1270,7 +1270,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void RuntimeCallsAcceptNamedOptionalArguments()
     {
-        var result = Run("def main:\n changeRoom roomA callRoomChangedHandler:true\n narRoom \"Testo\" roomA removeIfLast:false alsoShowGraphicsInTextMode:true\n removeObjective objective solved:false\nend", "public Room roomA = null!; public Objective objective = null!;");
+        var result = Run("def main:\n changeRoom roomA callRoomChangedHandler=true\n narRoom \"Testo\" roomA removeIfLast=false alsoShowGraphicsInTextMode=true\n removeObjective objective solved=false\nend", "public Room roomA = null!; public Objective objective = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("changeRoom(roomA,callRoomChangedHandler: true)", generated);
@@ -1282,7 +1282,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void TerminalColonAfterCallIsNotParsedAsNamedArgument()
     {
-        var result = Run("def main:\n if objectiveIsCurrent puTest:\n  var value = 1\n end\nend", "public Objective puTest = null!;");
+        var result = Run("def main:\n if (objectiveIsCurrent puTest):\n  var value = 1\n end\nend", "public Objective puTest = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("if (objectiveIsCurrent(puTest))", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1291,7 +1291,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void NamedArgumentAndLogicalContinuationRemainDistinctFromBlockColon()
     {
-        var result = Run("def main:\n if objectiveIsCurrent puTest and flag:\n  changeRoom roomA callRoomChangedHandler:false\n end\nend", "public Objective puTest = null!; public bool flag = true; public Room roomA = null!;");
+        var result = Run("def main:\n if ((objectiveIsCurrent puTest) and flag):\n  changeRoom roomA callRoomChangedHandler=false\n end\nend", "public Objective puTest = null!; public bool flag = true; public Room roomA = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("objectiveIsCurrent(puTest) && flag", Generated(result));
         Assert.Contains("changeRoom(roomA,callRoomChangedHandler: false)", Generated(result));
@@ -1301,7 +1301,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void MemberCallBeforeTerminalColonStillBindsItsArgument()
     {
-        var result = Run("def main:\n if roomA.wasEverVisitedBy olivia:\n  var value = 1\n end\nend", "public Room roomA = null!; public Character olivia = null!;");
+        var result = Run("def main:\n if (roomA.wasEverVisitedBy olivia):\n  var value = 1\n end\nend", "public Room roomA = null!; public Character olivia = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("roomA.wasEverVisitedBy(olivia)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1328,7 +1328,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void PrivateWorldMethodCanBeCalledDirectlyFromDsl()
     {
-        var result = Run("def main:\n salvanoJack\nend", "private void salvanoJack() { }");
+        var result = Run("def main:\n salvanoJack ()\nend", "private void salvanoJack() { }");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("salvanoJack();", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1337,7 +1337,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void ListLiteralSupportsRoomsAndContains()
     {
-        var result = Run("def main:\n var rooms = [\n  roomA,\n  roomB\n ]\n if rooms.Contains roomA:\n  var found = true\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
+        var result = Run("def main:\n var rooms = [\n  roomA,\n  roomB\n ]\n if (rooms.Contains roomA):\n  var found = true\n end\nend", "public Room roomA = null!; public Room roomB = null!;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("new[] { roomA, roomB }", Generated(result));
         Assert.Contains("System.Linq.Enumerable.Contains(rooms,roomA)", Generated(result));
@@ -1357,7 +1357,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void StaticMembersCanBeUsedThroughATypeName()
     {
-        var result = Run("def main ret bool:\n ret state == TestEnums.running\nend", "public int state; public static class TestEnums { public const int running = 1; }");
+        var result = Run("def main ret bool:\n ret (state == TestEnums.running)\nend", "public int state; public static class TestEnums { public const int running = 1; }");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("state == TestEnums.running", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1366,7 +1366,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void UnknownIdentifierHasDslDiagnosticAndNoGeneratedSource()
     {
-        var result = Run("def main:\n missing\nend");
+        var result = Run("def main:\n missing ()\nend");
         Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("Unknown function or method"));
         Assert.Empty(result.GeneratedSources);
     }
@@ -1405,7 +1405,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void DomainOperationUsesBoundCyclePropertyAndDateTimeContext()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when it not-seen-recently 5\nend\ndef check id: CycleElemId ret bool:\n ret id was-seen-at-least-once\nend", "public DateTime? last { get; set; }");
+        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when (it not-seen-recently 5)\nend\ndef check id: CycleElemId ret bool:\n ret (id was-seen-at-least-once)\nend", "public DateTime? last { get; set; }");
         var generated = Generated(result);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("x.notSeenRecently(5)", generated);
@@ -1416,7 +1416,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void NotPrecedenceIsPreservedInGeneratedCSharp()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when not it not-seen-recently 5\nend\ndef compare ret bool:\n ret not a == b\nend\ndef compare2 ret bool:\n ret not a != b\nend\ndef compare3 ret bool:\n ret not n < m\nend\ndef seen ret bool:\n ret not xww7 was-seen-at-least-once\nend", "public bool a; public bool b; public int n; public int m;");
+        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when (not it not-seen-recently 5)\nend\ndef compare ret bool:\n ret (not a == b)\nend\ndef compare2 ret bool:\n ret (not a != b)\nend\ndef compare3 ret bool:\n ret (not n < m)\nend\ndef seen ret bool:\n ret (not xww7 was-seen-at-least-once)\nend", "public bool a; public bool b; public int n; public int m;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("return !(a == b);", generated);
@@ -1443,7 +1443,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var hidden = RunWithWorld("world game\ndef check ret bool:\n ret hiddenBase\nend", world);
         Assert.Contains(hidden.Diagnostics, d => d.GetMessage().Contains("Unknown identifier"));
 
-        var accessible = RunWithWorld("world game\ndef check ret bool:\n ret protectedBase and publicBase\nend", world);
+        var accessible = RunWithWorld("world game\ndef check ret bool:\n ret (protectedBase and publicBase)\nend", world);
         Assert.DoesNotContain(accessible.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         AssertGeneratedCompilationSucceeds(accessible);
     }
@@ -1490,7 +1490,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
         var dialogueError = CompileGeneratedMutation(dialogue, "dial(olivia,\"hello\");", "missingDial(olivia,\"hello\");");
         AssertMappedTo(dialogueError, "test.seg", 3);
 
-        var handler = Run("use olivia here:\n helper\nend", "public Character olivia = null!; public void helper() { }");
+        var handler = Run("use olivia here:\n helper ()\nend", "public Character olivia = null!; public void helper() { }");
         var handlerError = CompileGeneratedMutation(handler, "helper();", "missingHelper();");
         AssertMappedTo(handlerError, "test.seg", 3);
     }
@@ -1604,7 +1604,7 @@ public NamedCutSceneId ncsMikeStalloneIlBenefattore = null!;
     [Fact]
     public void TypedDefSupportsHandlerInputReadAndMultipleTypedParameters()
     {
-        var result = Run("use thing for objective:\n    helper e 3\nend\ndef helper e: HandlerInput n: int ret bool:\n    var visible = e.makesNoSenseAtThisTime\n    ret visible == true and n == 3\nend", "public LogicObj thing = null!; public Objective objective = null!;");
+        var result = Run("use thing for objective:\n    helper e 3\nend\ndef helper e: HandlerInput n: int ret bool:\n    var visible = e.makesNoSenseAtThisTime\n    ret (visible == true and n == 3)\nend", "public LogicObj thing = null!; public Objective objective = null!;");
 
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL", StringComparison.Ordinal));
         var generated = Generated(result);

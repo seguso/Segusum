@@ -137,7 +137,7 @@ const original = 'lspTranche3FixtureTarget';
 const edited = 'lspTranche3FixtureMoved';
 const renamed = 'lspTranche3FixtureRenamed';
 const declarationText = name => 'world game\ndef ' + name + ' value: int ret int:\n    ret value\nend\n';
-const callerText = name => 'world game\ndef lspTranche3FixtureCaller ret int:\n    ret ' + name + ' 1\nend\n';
+const callerText = name => 'world game\ndef lspTranche3FixtureCaller ret int:\n    ret (' + name + ' 1)\nend\n';
 try {
   const initialized = await request('initialize', {
     processId: process.pid, rootUri: uri(root), capabilities: { general: { positionEncodings: ['utf-16'] } },

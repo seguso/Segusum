@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Segusum.Scripting.Tooling\Segusum.Scripting.Tooling.csproj" />
+    <ProjectReference Include="..\Segusum.Scripting.Generator\Segusum.Scripting.Generator.csproj" OutputItemType="" ReferenceOutputAssembly="true" />
   </ItemGroup>
 </Project>

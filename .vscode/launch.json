@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: Consolidation LSP smoke test",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "node Segusum.VSCode/test/lspProtocol.test.mjs --build",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: Verify manual parser Litgir",
             "type": "node-terminal",
             "request": "launch",

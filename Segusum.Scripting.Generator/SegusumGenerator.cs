@@ -12,25 +12,33 @@ namespace Segusum.Scripting.Generator;
 [Generator]
 public sealed class SegusumGenerator : IIncrementalGenerator
 {
+    private readonly bool legacyVerification;
+    public SegusumGenerator() { }
+
+    // Offline differential verification only. Roslyn's normal parameterless
+    // constructor always selects the production parser; no fallback.
+    public static SegusumGenerator CreateLegacyVerificationGenerator() => new SegusumGenerator(true);
+    private SegusumGenerator(bool legacyVerification) => this.legacyVerification = legacyVerification;
+
     private static readonly DiagnosticDescriptor Error = new("SEGDSL200", "Segusum DSL error", "{0}", "Segusum DSL", DiagnosticSeverity.Error, true);
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var files = context.AdditionalTextsProvider.Where(x => x.Path.EndsWith(".seg", StringComparison.OrdinalIgnoreCase))
             .Select((x, ct) => new DslSource(x.Path, x.GetText(ct)?.ToString() ?? ""));
-        context.RegisterSourceOutput(files.Collect().Combine(context.CompilationProvider), (sp, pair) => Generate(sp, pair.Left, pair.Right));
+        context.RegisterSourceOutput(files.Collect().Combine(context.CompilationProvider), (sp, pair) => Generate(sp, pair.Left, pair.Right, legacyVerification));
     }
-    private static void Generate(SourceProductionContext sp, ImmutableArray<DslSource> sources, Compilation compilation)
+    private static void Generate(SourceProductionContext sp, ImmutableArray<DslSource> sources, Compilation compilation, bool legacyVerification)
     {
-        try { GenerateCore(sp, sources, compilation); }
+        try { GenerateCore(sp, sources, compilation, legacyVerification); }
         catch (Exception ex)
         {
             var details = ex.ToString().Replace("\r\n", " | ").Replace("\n", " | ").Replace("\r", " | ");
             sp.ReportDiagnostic(Diagnostic.Create(Error, Location.None, "Segusum generator failure: " + details));
         }
     }
-    private static void GenerateCore(SourceProductionContext sp, ImmutableArray<DslSource> sources, Compilation compilation)
+    private static void GenerateCore(SourceProductionContext sp, ImmutableArray<DslSource> sources, Compilation compilation, bool legacyVerification)
     {
-        var parsed = sources.Select(x => (Source: x, Result: DslParser.Parse(x))).ToArray();
+        var parsed = sources.Select(x => (Source: x, Result: legacyVerification ? DslParser.ParseLegacy(x) : DslParser.Parse(x))).ToArray();
         foreach (var item in parsed) foreach (var diagnostic in item.Result.Diagnostics) sp.ReportDiagnostic(Diagnostic.Create(Error, ToLocation(diagnostic.Span), diagnostic.Message));
         var worldAttribute = compilation.GetTypeByMetadataName("Seg.SegusumWorldAttribute");
         var worldMap = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);

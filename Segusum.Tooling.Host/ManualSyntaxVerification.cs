@@ -66,6 +66,7 @@ internal static class ManualSyntaxVerification
         var pairs = new List<SourcePair>();
         string? litgirCommit = null, segusumCommit = null, resolvedBaseline = null;
         int sourceCount = 0;
+        GeneratedCodeVerification.Result? generatedCode = null;
         var elapsed = Stopwatch.StartNew();
         try
         {
@@ -111,6 +112,10 @@ internal static class ManualSyntaxVerification
             Console.WriteLine("Opening semantic workspace " + projectPath);
             using var workspace = await MsBuildWorkspaceContext.OpenProjectAsync(projectPath);
             var compilation = workspace.Compilation;
+            generatedCode = GeneratedCodeVerification.Compare(compilation,
+                pairs.Select(p => p.Original).ToArray(), pairs.Select(p => p.Current).ToArray(), reportPath);
+            Console.WriteLine($"GENERATED C# {(generatedCode.Passed ? "PASS" : "FAIL")} files={generatedCode.Files.Length}, old/new errors={generatedCode.LegacyCompilationErrors.Length}/{generatedCode.CurrentCompilationErrors.Length}");
+            if (!generatedCode.Passed) failures.Add("Generated C# verification failed; see generatedCode in report.");
             var worldAttribute = compilation.GetTypeByMetadataName("Seg.SegusumWorldAttribute")
                 ?? throw new InvalidOperationException("Cannot resolve SegusumWorldAttribute.");
             var worlds = Types(compilation.Assembly.GlobalNamespace)
@@ -167,13 +172,13 @@ internal static class ManualSyntaxVerification
             oldDiagnostics.Count == 0 && newDiagnostics.Count == 0 && failures.Count == 0;
         var report = new
         {
-            phase = "tranche-9-manual-parser-cutover",
+            phase = "tranche-10-manual-parser-consolidation",
             root, projectPath, segusumCommit, litgirCommit, baselineRoot, baselineRef = resolvedBaseline ?? baselineRef,
             passed, sourceCount, parsedFiles = pairs.Count, comparedFiles = files.Count, warmRuns,
             astEquivalentFiles = files.Count(f => f.Ast.Equal),
             boundEquivalentFiles = files.Count(f => f.BoundAst?.Equal == true),
             astDifferences = files.Sum(f => f.Ast.DifferenceCount),
-            oldDiagnostics, newDiagnostics, files, failures,
+            oldDiagnostics, newDiagnostics, files, failures, generatedCode,
             warmCorpus = new
             {
                 complete = timingsComplete, measuredFiles = measured.Length,
@@ -188,7 +193,7 @@ internal static class ManualSyntaxVerification
                 fallbackRuns = measured.Sum(x => x.FallbackRuns)
             },
             totalMs = elapsed.Elapsed.TotalMilliseconds,
-            note = "Read-only. Original syntax/legacy parser vs approved new syntax/production manual parser. The manual parser reports combined lexer/parse/AST time in parseMs, not separate phases. Both build AST. Timing excludes workspace, binding and comparisons. Cross-syntax comparison ignores relocated spans and grouping wrappers, normalizes binder-confirmed implicit zero calls, and compares bound target declarations and argument parameter names. Not yet generated C# equivalence."
+            note = "Read-only. Original syntax/legacy parser vs approved new syntax/production manual parser. The manual parser reports combined lexer/parse/AST time in parseMs, not separate phases. Both build AST. Timing excludes workspace, binding and comparisons. Cross-syntax comparison ignores relocated spans and grouping wrappers, normalizes binder-confirmed implicit zero calls, and compares bound target declarations and argument parameter names. Generated C# is also checked with the actual generator in both modes and Roslyn syntax-tree comparison plus compilation diagnostics."
         };
         File.WriteAllText(reportPath, JsonSerializer.Serialize(report,
             new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
