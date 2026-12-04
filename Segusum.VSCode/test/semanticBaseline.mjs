@@ -21,17 +21,22 @@ if (!projectArg) throw new Error('Litgir not found beside Segusum. Pass --projec
 const project = path.resolve(projectArg);
 const source = path.resolve(option('--source', path.join(path.dirname(project), 'Gameplay', 'ActionHandlers.seg')));
 const symbol = option('--symbol', 'attraversanoForestaEdIncontranoTilly');
-const host = path.resolve(option('--host', path.join(repo, 'Segusum.Tooling.Host', 'bin', 'Debug', 'net8.0', 'Segusum.Tooling.Host.dll')));
+const build = args.includes('--build');
+if (build && args.includes('--host')) throw new Error('--build and --host are mutually exclusive.');
+const host = path.resolve(option('--host', path.join(repo, 'Segusum.Tooling.Host', 'bin', 'Benchmark', 'net8.0', 'Segusum.Tooling.Host.dll')));
 const repeats = Number(option('--repeats', '5'));
 if (!Number.isInteger(repeats) || repeats < 1 || repeats > 100) throw new Error('--repeats must be between 1 and 100');
 for (const file of [project, source]) if (!fs.existsSync(file)) throw new Error('Missing file: ' + file);
-if (args.includes('--build')) {
-  const built = spawnSync('dotnet', ['build', path.join(repo, 'Segusum.Tooling.Host', 'Segusum.Tooling.Host.csproj')], { cwd: repo, stdio: 'inherit' });
+if (build) {
+  // A separate configuration isolates all project-reference outputs and
+  // intermediates from the running VS Code Debug host.
+  const built = spawnSync('dotnet', ['build', path.join(repo, 'Segusum.Tooling.Host', 'Segusum.Tooling.Host.csproj'), '--configuration', 'Benchmark'], { cwd: repo, stdio: 'inherit' });
   if (built.error) throw built.error;
   if (built.status !== 0) throw new Error('Tooling host build failed: ' + built.status);
 }
 if (!fs.existsSync(host)) throw new Error('Missing host: ' + host + '; build it or pass --build.');
-const disk = fs.readFileSync(source, 'utf8');
+// Match .NET File.ReadAllText, which consumes a UTF-8 BOM.
+const disk = fs.readFileSync(source, 'utf8').replace(/^\uFEFF/, '');
 const pattern = new RegExp('^\\s*' + symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=\\s|$)', 'm');
 function snapshot(text) {
   const match = pattern.exec(text);
@@ -48,7 +53,8 @@ const git = (cwd, ...params) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 const report = {
-  timestamp: new Date().toISOString(), project, source, symbol, repeats,
+  timestamp: new Date().toISOString(), project, source, symbol, repeats, host,
+  hostBuildConfiguration: build ? 'Benchmark' : null,
   segusumCommit: git(repo, 'rev-parse', 'HEAD'),
   litgirCommit: git(path.dirname(project), 'rev-parse', 'HEAD'),
   segusumDirty: git(repo, 'status', '--porcelain', '--untracked-files=no'),

@@ -6,11 +6,10 @@ The actual standalone call `attraversanoForestaEdIncontranoTilly` is present in 
 
 ## Run locally
 
-Open the Segusum repository in VS Code and run **DSL: baseline Litgir (tranche 1)**. It builds the existing tooling host and runs a read-only benchmark against a sibling Litgir checkout. No environment variables required. If the project is elsewhere:
+Open the Segusum repository in VS Code and run **DSL: baseline Litgir (tranche 1)**. It builds the tooling host in the separate Benchmark configuration (bin/Benchmark/net8.0), without replacing DLLs in use by the installed extension, and runs a read-only benchmark against a sibling Litgir checkout. No environment variables required. If the project is elsewhere:
 
 ```sh
-dotnet build Segusum.Tooling.Host/Segusum.Tooling.Host.csproj
-node Segusum.VSCode/test/semanticBaseline.mjs --project "/path/to/WebApiLitGir.csproj"
+node Segusum.VSCode/test/semanticBaseline.mjs --build --project "/path/to/WebApiLitGir.csproj"
 dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --filter FullyQualifiedName~Baseline_DefinitionWithMissingRequiredArgument
 ```
 
@@ -23,3 +22,7 @@ The report goes to the OS temp directory by default (or pass --report). It recor
 - Capture actual baseline before changing the implementation; no performance targets are asserted by automated tests.
 - Next: declaration lookup independent of argument validation, followed by LSP/document synchronization, selective invalidation, snapshots/concurrency and measured binding optimization.
 - Syntax changes are allowed only after explicit user approval; propose the exact before/after syntax and compatibility implications before implementing any change.
+
+## First observed baseline (2026-12-04)
+
+Segusum af713e54, Litgir 1092d818, clean tracked trees, Windows x64, Xeon W-2145. Initialize 9742 ms; invalidate 4765 ms; first definition 1826 ms; warm median 11.7 ms; changed text 805 ms (72.4 ms parse, 703 ms binding); concurrent definition 1051 ms (1043 ms before execution); references 1039 ms. All tested definitions found the C# declaration in worldBeforeRoomChange.cs:80. The original interactive failure was not reproduced. The nominal saved snapshot was treated as an overlay by the host; a UTF-8 BOM mismatch is a plausible explanation, not established from the log alone. The runner now strips a UTF-8 BOM, so the next run may differ in disk/overlay cache behavior. Keep the original report as a historical baseline, not a strictly identical workload for that distinction.
