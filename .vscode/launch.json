@@ -2,10 +2,17 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "DSL: Consolidation generator tests",
+            "name": "DSL: C# to SEG transpiler regression report",
             "type": "node-terminal",
             "request": "launch",
-            "command": "dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --configuration Release",
+            "command": "dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --configuration Release --filter \"FullyQualifiedName~CSharpToSegTranspilerTests\" --logger \"trx;LogFileName=transpiler.trx\" --results-directory TestResults/DSL",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "DSL: Parser and generator regression report",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --configuration Release --filter \"FullyQualifiedName!~CSharpToSegTranspilerTests\" --logger \"trx;LogFileName=parser.trx\" --results-directory TestResults/DSL",
             "cwd": "${workspaceFolder}"
         },
         {

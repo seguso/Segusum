@@ -40,3 +40,7 @@ la connection string e li passa esplicitamente a `UseFile`, `UseInMemory` o
 environment variables o `IConfiguration`. SQL Server è supportato, ma
 provisioning e migrazioni automatiche saranno rifiniti e verificati in una
 fase successiva su Windows.
+
+### SEG regression checks after the explicit-call syntax migration
+
+The production parser is handwritten; `Segusum.Scripting.Antlr` is an isolated retained experiment, not a production dependency. The C# to SEG conversion tool emits explicit zero-argument and nested calls, `name=value`, and grouped operation arguments. The VS Code launch actions `DSL: Parser and generator regression report` and `DSL: C# to SEG transpiler regression report` run separate categories and write `TestResults/DSL/parser.trx` and `TestResults/DSL/transpiler.trx` respectively. The TRX files contain failing test names and diagnostic messages; no console transcript is needed. The prior AST/binding and LSP verification commands remain available.

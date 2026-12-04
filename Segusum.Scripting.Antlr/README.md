@@ -1,3 +1,7 @@
+# Archived ANTLR experiment — retained, not used in production
+
+The production parser is handwritten. This project remains standalone, outside the main solution and production build/package graph, for possible future investigation. Historical benchmark and migration commands below are not part of the current Litgir workflow.
+
 # Experimental ANTLR frontend — tranche 7
 
 This standalone project is deliberately not referenced by Core, Semantics,

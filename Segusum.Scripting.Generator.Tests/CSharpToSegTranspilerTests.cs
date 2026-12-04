@@ -13,7 +13,7 @@ public sealed class CSharpToSegTranspilerTests
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { if (ready && !blocked) { dial(camilla, \"[[translation]] ! &&\"); } }); } }");
         Assert.Contains("camilla: [[translation]] ! &&", result.Text, StringComparison.Ordinal);
-        Assert.Contains("if ready and not blocked:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if (ready and (not blocked)):", result.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -41,8 +41,21 @@ public sealed class CSharpToSegTranspilerTests
     public void AnyPredicateUsesExistingExistsQuerySyntax()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { if (values.Any(x => x.notSeenRecently(30))) { foo(); } }); } }");
-        Assert.Contains("exists [from values x where x.notSeenRecently 30]", result.Text, StringComparison.Ordinal);
+        Assert.Contains("exists [from values x where (x.notSeenRecently 30)]", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
+    }
+
+    [Fact]
+    public void ExplicitSyntaxEmissionParsesWithProductionParser()
+    {
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: e => { refresh(); var r = getRoom(); changeRoom(getRoom()); if (ready && check(r)) { foo(flag: true, value: getRoom()); } }); } }";
+        var result = CSharpToSegTranspiler.Transpile("explicit.cs", source);
+        Assert.Contains("refresh ()", result.Text, StringComparison.Ordinal);
+        Assert.Contains("var r = getRoom ()", result.Text, StringComparison.Ordinal);
+        Assert.Contains("changeRoom (getRoom)", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if (ready and (check r)):", result.Text, StringComparison.Ordinal);
+        Assert.Contains("foo flag=true value=(getRoom)", result.Text, StringComparison.Ordinal);
+        Assert.Empty(DslParser.Parse(new DslSource("explicit.seg", result.Text)).Diagnostics);
     }
 
     [Fact]
@@ -66,8 +79,8 @@ public sealed class CSharpToSegTranspilerTests
     public void RuntimeNarrationCallsKeepAllArgumentsOnTheNormalCallPath()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, i => { narRoom(\"...\", roomCamilla, false, alsoShowGraphicsInTextMode: true); narImg(\"...\", \"img/a.png\", alsoShowGraphicsInTextMode: true); }); } }");
-        Assert.Contains("narRoom \"...\" roomCamilla false alsoShowGraphicsInTextMode: true", result.Text, StringComparison.Ordinal);
-        Assert.Contains("narImg \"...\" \"img/a.png\" alsoShowGraphicsInTextMode: true", result.Text, StringComparison.Ordinal);
+        Assert.Contains("narRoom \"...\" roomCamilla false alsoShowGraphicsInTextMode=true", result.Text, StringComparison.Ordinal);
+        Assert.Contains("narImg \"...\" \"img/a.png\" alsoShowGraphicsInTextMode=true", result.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -101,7 +114,7 @@ public sealed class CSharpToSegTranspilerTests
         var text = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("nar: Un'ora dopo...", text, StringComparison.Ordinal);
         Assert.Contains("narRoom \"La stanza\" roomA false", text, StringComparison.Ordinal);
-        Assert.Contains("narImg \"Testo\" \"img/a.png\" alsoShowGraphicsInTextMode: true", text, StringComparison.Ordinal);
+        Assert.Contains("narImg \"Testo\" \"img/a.png\" alsoShowGraphicsInTextMode=true", text, StringComparison.Ordinal);
         AssertNarrativeHasOneBlankLineAround(text, "nar: Un'ora dopo...");
         AssertNarrativeHasOneBlankLineAround(text, "narRoom \"La stanza\"");
         AssertNarrativeHasOneBlankLineAround(text, "narImg \"Testo\"");
@@ -145,7 +158,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ConsecutiveAddBlocksMayOmitIntermediateEnd()
     {
-        const string source = "world game\nroom-changed roomA:\n    var cyc = new-cycle\n    add cyc cidA\n        when true\n        foo\n    add cyc cidB\n        when true\n        bar\n    add cyc cidC\n        when true\n        baz\n    end\nend\n";
+        const string source = "world game\nroom-changed roomA:\n    var cyc = new-cycle\n    add cyc cidA\n        when true\n        foo ()\n    add cyc cidB\n        when true\n        bar ()\n    add cyc cidC\n        when true\n        baz ()\n    end\nend\n";
         var parsed = DslParser.Parse(new DslSource("adds.seg", source));
         Assert.Empty(parsed.Diagnostics);
         var room = Assert.IsType<HandlerDeclaration>(parsed.Document.Declarations.Single());
@@ -159,7 +172,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { Check(); }); } private bool Check() { return a || b && c && d && e; } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         var text = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.Contains("ret a\n        or b\n        and c\n        and d\n        and e", text, StringComparison.Ordinal);
+        Assert.Contains("ret (a or b and c and d and e)", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -186,7 +199,7 @@ public sealed class CSharpToSegTranspilerTests
     public void ConditionalExpressionIsEmittedAsSegExpression()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var protag = camilla.isInCurParty() ? camilla : olivia; protag = ifReady ? camilla : olivia; foo(camilla.isInCurParty() ? camilla : olivia); }); } }");
-        Assert.Contains("var protag = if camilla.isInCurParty then camilla else olivia", result.Text, StringComparison.Ordinal);
+        Assert.Contains("var protag = if (camilla.isInCurParty) then camilla else olivia", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
@@ -224,7 +237,7 @@ public sealed class CSharpToSegTranspilerTests
     public void RandomNextModuloUsesExistingRandomExpression()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { if (rand.Next() % 2 == 0) { foo(); } }); } }");
-        Assert.Contains("if random 2 == 0:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if ((random 2) == 0):", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
@@ -234,7 +247,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void beforeRoomChangeManual() { double tempoPerProssimoZauroz() { return 5; } if (tempoPerProssimoZauroz() > 0) { foo(); } } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true, "beforeRoomChangeManual");
         Assert.Contains("def tempoPerProssimoZauroz ret double:", result.Text, StringComparison.Ordinal);
-        Assert.Contains("if tempoPerProssimoZauroz > 0:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if ((tempoPerProssimoZauroz) > 0):", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("LocalFunctionStatement", StringComparison.Ordinal));
     }
 
@@ -244,7 +257,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void beforeRoomChangeManual() { int delay = 5; int helper() { return delay; } if (helper() > 0) { foo(); } } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true, "beforeRoomChangeManual");
         Assert.Contains("def helper delay: int ret int:", result.Text, StringComparison.Ordinal);
-        Assert.Contains("if helper delay > 0:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if ((helper delay) > 0):", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("LocalFunctionStatement", StringComparison.Ordinal));
     }
 
@@ -275,8 +288,8 @@ public sealed class CSharpToSegTranspilerTests
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { var ra = rand.Next() % 3; if (ra % 2 == 0) { foo(); } }); } }");
         var normalized = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.Contains("var ra = rand.Next % 3", normalized, StringComparison.Ordinal);
-        Assert.Contains("if ra % 2 == 0:", normalized, StringComparison.Ordinal);
+        Assert.Contains("var ra = (rand.Next) % 3", normalized, StringComparison.Ordinal);
+        Assert.Contains("if (ra % 2 == 0):", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
@@ -293,7 +306,7 @@ public sealed class CSharpToSegTranspilerTests
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { if (a && (b || c) && d && e) { foo(); } }); } }");
         var normalized = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        Assert.Contains("if a\n        and (b or c)\n        and d\n        and e:", normalized, StringComparison.Ordinal);
+        Assert.Contains("if (a\n        and (b or c)\n        and d\n        and e):", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("generated SEG is not parsable", StringComparison.Ordinal));
     }
 
@@ -341,8 +354,8 @@ public sealed class CSharpToSegTranspilerTests
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         var normalized = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
-        Assert.Contains("when first\n            and second\n            and third\n\n", normalized, StringComparison.Ordinal);
-        Assert.Contains("if first\n            and second\n            and third:\n\n", normalized, StringComparison.Ordinal);
+        Assert.Contains("when (first\n            and second\n            and third)\n\n", normalized, StringComparison.Ordinal);
+        Assert.Contains("if (first\n            and second\n            and third):\n\n", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain("\n\n\n", normalized, StringComparison.Ordinal);
     }
 
@@ -350,7 +363,7 @@ public sealed class CSharpToSegTranspilerTests
     public void ShortConditionsRemainSingleLine()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { if (ready && !blocked) { foo(); } }); } }");
-        Assert.Contains("if ready and not blocked:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if (ready and (not blocked)):", result.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -421,7 +434,7 @@ public sealed class CSharpToSegTranspilerTests
     {
         const string source = "using System.Collections.Generic; class W { private List<string> splitAndTrim(string text) { var result = new List<string>(); foreach (var part in text.Split(' ')) result.Add(part.Trim()); return result; } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
-        Assert.Contains("for part in text.Split", result.Text, StringComparison.Ordinal);
+        Assert.Contains("for part in (text.Split", result.Text, StringComparison.Ordinal);
         Assert.Contains("result.Add", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
@@ -441,7 +454,7 @@ public sealed class CSharpToSegTranspilerTests
     {
         const string source = "class W { private void foo(string text) { foreach (var item in text.Split(' ')) useItem(item); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
-        Assert.Contains("for item in text.Split", result.Text, StringComparison.Ordinal);
+        Assert.Contains("for item in (text.Split", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
@@ -478,7 +491,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA, new Mentionable[] { foo(x), this, \"[[translation]]\" })) { bar(); } }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
         Assert.Contains("named-cutscene ncs", result.Text, StringComparison.Ordinal);
-        Assert.Contains("[foo x, this, \"[[translation]]\"]", result.Text, StringComparison.Ordinal);
+        Assert.Contains("[(foo x), this, \"[[translation]]\"]", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("ArrayCreationExpression", StringComparison.Ordinal));
     }
 
@@ -708,7 +721,7 @@ public sealed class CSharpToSegTranspilerTests
     public void LinqWhereToListEmitsGeneralSegListComprehension()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var xs = values.Where(x => x != blocked).ToList(); use(xs); }); } }", true);
-        Assert.Contains("[from values x where x != blocked select x]", result.Text, StringComparison.Ordinal);
+        Assert.Contains("[from values x where (x != blocked) select x]", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("Unsupported C# call: Where", StringComparison.Ordinal));
     }
 
@@ -718,7 +731,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var filtered = values.Where(x => x.ready); }); } }";
         var result = CSharpToSegTranspiler.Transpile("where.cs", source, emitPartial: true);
 
-        Assert.Contains("[from values x where x.ready select x]", result.Text, StringComparison.Ordinal);
+        Assert.Contains("[from values x where (x.ready) select x]", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("Unsupported C# call: Where", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("C2SEG-MANUAL-BEGIN", result.Text, StringComparison.Ordinal);
     }
@@ -748,9 +761,9 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void UnsupportedLinqIsNeverEmittedAsExecutableSeg()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var n = values.Count(x => x > 0); }); } }");
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var n = values.OrderBy(x => x); }); } }");
         Assert.Contains(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
-        var partial = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var n = values.Count(x => x > 0); }); } }", true);
+        var partial = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var n = values.OrderBy(x => x); }); } }", true);
         Assert.Contains("C2SEG-MANUAL", partial.Text, StringComparison.Ordinal);
     }
 
@@ -807,7 +820,7 @@ public sealed class CSharpToSegTranspilerTests
     public void WorldIdIsExplicitAndNeverUsesMigratedPlaceholder()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { foo(); }); } }", true, null, "game");
-        Assert.StartsWith("world game\n", result.Text, StringComparison.Ordinal);
+        Assert.StartsWith("world game\n", result.Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.DoesNotContain("world migrated", result.Text, StringComparison.Ordinal);
     }
 
@@ -1247,7 +1260,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { private int CountThings() { var things = denteDoro.and(lacrimeInv).and(nichelFuoriCorso); return things.Count(o => olivia.hasObject(o)); } }";
         var result = CSharpToSegTranspiler.Transpile("count.cs", source);
 
-        Assert.Contains("[from things o where olivia.hasObject o select o].Count", result.Text, StringComparison.Ordinal);
+        Assert.Contains("[from things o where (olivia.hasObject o) select o].Count", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("=>", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Units, x => x.Status == MigrationUnitStatus.Unsupported);
     }
