@@ -82,7 +82,7 @@ commonStatement
 ifStatement : IF expression[true, false] COLON NL body (ELIF expression[true, false] COLON NL body)* (ELSE COLON NL body)? END NL ;
 namedCutscene : NAMED_CUTSCENE word simpleAtom (listValue[false] | simpleAtom)* COLON NL body END NL ;
 genericTail
-    : COLON RAW_TEXT
+    : COLON RAW_TEXT (INSTA COLON expression[true, false])?
     | INC
     | (ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN) expression[true, false]
     | DOT word (ASSIGN expression[true, false] | arguments[false])
@@ -242,4 +242,5 @@ LINE_COMMENT : ('#' | '//') ~[\n]* -> skip ;
 BLOCK_COMMENT : '/*' .*? '*/' -> skip ;
 // Synthetic token emitted only by the compatibility adapter.
 RAW_TEXT : '\u0001' ;
+INSTA : '\u0002' ;
 OTHER : . ;

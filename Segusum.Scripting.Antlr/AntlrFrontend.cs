@@ -109,7 +109,8 @@ public static class AntlrFrontend
         IReadOnlyList<DslDiagnostic> LexerDiagnostics, IReadOnlyList<SyntaxIssue> SyntaxDiagnostics,
         int TokenCount, int OriginalTokenCount, int RawPayloadCount, string PredictionMode, double LexAndAdaptMs,
         double LexerMs,
-        IReadOnlyList<AttemptMetrics> Attempts, StructuralSummary? StreamedStructure = null);
+        IReadOnlyList<AttemptMetrics> Attempts, StructuralSummary? StreamedStructure = null,
+        DslDocument? Ast = null, double AstBuildMs = 0);
 
     public sealed record StructuralSummary(string? World, int[] DeclarationOffsets, int[] StatementOffsets);
 
@@ -118,8 +119,9 @@ public static class AntlrFrontend
 
     public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default,
         TimeSpan? attemptBudget = null, bool llOnly = false, bool profile = true,
-        bool eagerTokens = false, bool streamStructure = false)
+        bool eagerTokens = false, bool streamStructure = false, bool buildAst = false)
     {
+        if (buildAst && streamStructure) throw new ArgumentException("The AST visitor requires a parse tree.");
         var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
         var tokens = DslLexer.Lex(source, lexerDiagnostics, cancellationToken);
@@ -192,19 +194,32 @@ public static class AntlrFrontend
             }
         }
 
+        ParseResult Complete(SegGrammarParser.DocumentContext tree, List<SyntaxIssue> issues,
+            string mode, StructuralSummary? structure)
+        {
+            DslDocument? ast = null;
+            double astMs = 0;
+            if (buildAst && lexerDiagnostics.Count == 0 && issues.Count == 0)
+            {
+                var started = Stopwatch.GetTimestamp();
+                ast = new AstBuilder(source, tokens, cancellationToken).VisitDocument(tree);
+                astMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            }
+            return new ParseResult(tree, lexerDiagnostics, issues, adapted.Count, originalTokenCount, rawPayloadCount,
+                mode, lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts, structure, ast, astMs);
+        }
+
         if (!llOnly)
         {
             var first = TryParse(true);
             if (first.Tree != null && first.Diagnostics.Count == 0)
-                return new ParseResult(first.Tree, lexerDiagnostics, first.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-                    "SLL", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts, first.Structure);
+                return Complete(first.Tree, first.Diagnostics, "SLL", first.Structure);
         }
         // A syntax bail in SLL is not itself a grammar rejection. Retry
         // from the beginning with a fresh parser and full LL prediction.
         // A timeout is different: do not run the same expensive input twice.
         var second = TryParse(false);
-        return new ParseResult(second.Tree!, lexerDiagnostics, second.Diagnostics, adapted.Count, originalTokenCount, rawPayloadCount,
-            llOnly ? "LL" : "LL-fallback", lexTimer.Elapsed.TotalMilliseconds, lexerMs, attempts, second.Structure);
+        return Complete(second.Tree!, second.Diagnostics, llOnly ? "LL" : "LL-fallback", second.Structure);
     }
 
     internal static int TokenType(DslToken token) => token.Kind switch

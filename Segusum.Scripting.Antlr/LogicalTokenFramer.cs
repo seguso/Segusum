@@ -9,8 +9,34 @@ namespace Segusum.Scripting.Antlr;
 /// It preserves original token offsets, folds structural whitespace and
 /// turns narrative payloads into opaque tokens before ANTLR prediction.
 /// </summary>
+// The original lexer determines the first narrative token and physical
+// terminator, which are significant for the legacy AST's raw-text spans.
+internal sealed class RawPayloadToken(int start, int end, string text, SourceSpan marker,
+    SourceSpan first, SourceSpan boundary) : CommonToken(RAW_TEXT, text)
+{
+    public SourceSpan FirstSpan { get; } = first;
+    public SourceSpan BoundarySpan { get; } = boundary;
+    public void SetLocation()
+    {
+        StartIndex = start; StopIndex = end - 1;
+        Line = marker.Line; Column = marker.Column - 1 + marker.Length;
+    }
+}
+
 internal static class LogicalTokenFramer
 {
+    private static int FindInstaMarker(string text, int start, int end)
+    {
+        bool quoted = false;
+        for (int i = start; i + 5 < end; i++)
+        {
+            if (text[i] == '"' && (i == start || text[i - 1] != '\\')) quoted = !quoted;
+            if (!quoted && string.CompareOrdinal(text, i, "insta:", 0, 6) == 0 &&
+                (i == start || !char.IsLetterOrDigit(text[i - 1]) && text[i - 1] != '_')) return i;
+        }
+        return -1;
+    }
+
     private static bool IsWord(int type) => type == ID || (type >= WORLD && type <= WAS_SEEN_AT_LEAST_ONCE);
 
     private static bool IsBinary(int type) => type is AND or OR or NOT or EQ or NE or GT or GE or LT or LE
@@ -138,20 +164,33 @@ internal static class LogicalTokenFramer
                     int start = markerSpan.Start + markerSpan.Length;
                     int end = source.Text.IndexOf('\n', start);
                     if (end < 0) end = source.Text.Length;
-                    logical.Add(new CommonToken(RAW_TEXT, source.Text.Substring(start, end - start))
+                    int first = i;
+                    int boundary = i;
+                    while (input[boundary].Kind is not (DslTokenKind.NewLine or DslTokenKind.EndOfFile))
                     {
-                        StartIndex = start, StopIndex = end - 1, Line = markerSpan.Line,
-                        Column = markerSpan.Column - 1 + markerSpan.Length
-                    });
-                    rawCount++;
-                    // Raw payload tokens need neither keyword lookup nor
-                    // CommonToken allocation. The legacy lexer still owns
-                    // physical line/string/comment boundaries.
-                    while (input[i].Kind is not (DslTokenKind.NewLine or DslTokenKind.EndOfFile))
-                    {
-                        if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
-                        i++;
+                        if ((boundary & 255) == 0) ct.ThrowIfCancellationRequested();
+                        boundary++;
                     }
+                    // Only dialogue supports insta; narrative commands retain
+                    // the entire line verbatim. Keep the legacy quote rule.
+                    int insta = type is NAR or NAR_ROOM or NAR_IMG
+                        ? -1 : FindInstaMarker(source.Text, start, end);
+                    int payloadEnd = insta < 0 ? end : insta;
+                    var payload = new RawPayloadToken(start, payloadEnd,
+                        source.Text.Substring(start, payloadEnd - start), markerSpan,
+                        input[first].Span, input[boundary].Span);
+                    payload.SetLocation();
+                    logical.Add(payload);
+                    rawCount++;
+                    if (insta >= 0)
+                    {
+                        while (i < boundary && input[i].Span.Start < insta) i++;
+                        if (i >= boundary || input[i].Span.Start != insta || input[i].Text != "insta")
+                            throw new InvalidOperationException("Dialogue insta marker is not a lexer token at " + insta);
+                        logical.Add(AntlrFrontend.Materialize(input[i++], INSTA));
+                        while (i < boundary) { Append(i, TypeAt(i)); i++; }
+                    }
+                    i = boundary;
                     Flush(i);
                     if (input[i].Kind == DslTokenKind.NewLine) i++;
                     continue;

@@ -49,7 +49,7 @@ FileResult Check(string path, string text)
         LegacyStatements = CountLegacyStatements(legacy.Document)
     };
     var antlrTimer = Stopwatch.StartNew();
-    int[] treeStatementOffsets = Array.Empty<int>();
+
     void CheckAntlr(AntlrFrontend.ParseResult p)
     {
         if (p.LexerDiagnostics.Count != 0 || p.SyntaxDiagnostics.Count != 0 ||
@@ -75,36 +75,24 @@ FileResult Check(string path, string text)
         CheckLegacy(p.Document, p.Diagnostics);
         return new TimingSample(elapsed, bytes, null);
     }
-    TimingSample RunAntlr(bool eagerTokens = false)
+    TimingSample RunAntlr()
     {
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var started = Stopwatch.GetTimestamp();
         var p = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
-            llOnly: mode == "ll", profile: false, eagerTokens: eagerTokens);
+            llOnly: mode == "ll", profile: false, buildAst: true);
         var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         CheckAntlr(p);
-        return new TimingSample(elapsed, bytes, p.LexAndAdaptMs, p.LexerMs);
-    }
-    TimingSample RunStream()
-    {
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-        var started = Stopwatch.GetTimestamp();
-        var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
-            llOnly: mode == "ll", profile: false, streamStructure: true);
-        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        var structure = parsed.StreamedStructure ?? throw new InvalidOperationException("Missing streamed structure");
-        if (parsed.LexerDiagnostics.Count != 0 || parsed.SyntaxDiagnostics.Count != 0 ||
-            structure.World != legacy.Document.WorldId ||
-            !structure.DeclarationOffsets.SequenceEqual(legacyDeclarations) ||
-            !structure.StatementOffsets.SequenceEqual(treeStatementOffsets))
-            throw new InvalidOperationException("Streaming listener disagreed with the valid tree baseline: " + path);
-        return new TimingSample(elapsed, bytes, parsed.LexAndAdaptMs, parsed.LexerMs);
+        var ast = p.Ast ?? throw new InvalidOperationException("ANTLR produced no AST");
+        var comparison = AstComparison.Compare(legacy.Document, ast, 1);
+        if (!comparison.Equal)
+            throw new InvalidOperationException("Warm AST mismatch: " + JsonSerializer.Serialize(comparison));
+        return new TimingSample(elapsed, bytes, p.LexAndAdaptMs, p.LexerMs, p.AstBuildMs);
     }
     try
     {
-        var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs), llOnly: mode == "ll");
+        var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs), llOnly: mode == "ll", buildAst: true);
         antlrTimer.Stop();
         result.PredictionMode = parsed.PredictionMode;
         result.LexAndAdaptMs = parsed.LexAndAdaptMs;
@@ -116,8 +104,7 @@ FileResult Check(string path, string text)
         result.TokenCount = parsed.TokenCount;
         result.OriginalTokenCount = parsed.OriginalTokenCount;
         result.RawPayloadCount = parsed.RawPayloadCount;
-        treeStatementOffsets = AntlrStatementOffsets(parsed.Tree);
-        result.AntlrStatements = treeStatementOffsets.Length;
+        result.AntlrStatements = CountAntlrStatements(parsed.Tree);
         result.AntlrDeclarations = starts.Length;
         result.AntlrWorld = parsed.Tree.word()?.GetText();
         result.LexerDiagnostics = parsed.LexerDiagnostics.ToArray();
@@ -131,6 +118,16 @@ FileResult Check(string path, string text)
             parsed.SyntaxDiagnostics.Count == 0 && result.SameDeclarationOffsets && result.FramedTokenEquivalence &&
             result.LegacyStatements == result.AntlrStatements &&
             string.Equals(result.AntlrWorld, legacy.Document.WorldId, StringComparison.Ordinal);
+        result.AstBuildMs = parsed.AstBuildMs;
+        if (parsed.Ast != null)
+        {
+            result.Ast = AstComparison.Compare(legacy.Document, parsed.Ast);
+            result.Passed &= result.Ast.Equal;
+            Console.WriteLine($"AST differences={result.Ast.DifferenceCount} spanDifferences={result.Ast.SpanDifferenceCount} visitorMs={result.AstBuildMs:0.0}");
+            foreach (var difference in result.Ast.Examples.Take(5))
+                Console.WriteLine($"  {difference.Path}: legacy={difference.Legacy} antlr={difference.Antlr}");
+        }
+        else result.Passed = false;
     }
     catch (Exception ex)
     {
@@ -154,44 +151,30 @@ FileResult Check(string path, string text)
             {
                 _ = RunLegacy();
                 _ = RunAntlr();
-                _ = RunAntlr(eagerTokens: true);
-                _ = RunStream();
             }
-            var eagerSamples = new List<TimingSample>();
             var legacySamples = new List<TimingSample>();
             var antlrSamples = new List<TimingSample>();
-            var streamSamples = new List<TimingSample>();
-            Action[] runs = { () => legacySamples.Add(RunLegacy()), () => antlrSamples.Add(RunAntlr()),
-                () => eagerSamples.Add(RunAntlr(eagerTokens: true)), () => streamSamples.Add(RunStream()) };
             for (int i = 0; i < warmRuns; i++)
             {
-                // Rotate all four paths in the same worker, retaining
-                // the eager/deferred materialization control from 7e.
-                for (int j = 0; j < runs.Length; j++) runs[(i + j) % runs.Length]();
+                if (i % 2 == 0)
+                {
+                    legacySamples.Add(RunLegacy());
+                    antlrSamples.Add(RunAntlr());
+                }
+                else
+                {
+                    antlrSamples.Add(RunAntlr());
+                    legacySamples.Add(RunLegacy());
+                }
             }
             result.Warm = new WarmComparison(
                 legacySamples.ToArray(), antlrSamples.ToArray(),
                 Median(legacySamples.Select(x => x.Ms)), Median(antlrSamples.Select(x => x.Ms)),
                 Median(legacySamples.Select(x => (double)x.AllocatedBytes)),
                 Median(antlrSamples.Select(x => (double)x.AllocatedBytes)),
-                Median(antlrSamples.Select(x => x.LexAndAdaptMs!.Value)));
-            result.Stream = new StreamComparison(streamSamples.ToArray(),
-                Median(streamSamples.Select(x => x.Ms)),
-                Median(streamSamples.Select(x => (double)x.AllocatedBytes)),
-                Median(streamSamples.Select(x => x.LexAndAdaptMs!.Value)));
-            Console.WriteLine($"STREAM PASS runs={warmRuns} median={result.Stream.MedianMs:0.0}ms allocBytes={result.Stream.MedianAllocatedBytes:0} treeRatio={result.Stream.MedianMs / result.Warm.AntlrMedianMs:0.00}x");
-            result.TokenOptimization = new TokenOptimizationComparison(
-                eagerSamples.ToArray(),
-                Median(eagerSamples.Select(x => x.Ms)),
-                Median(eagerSamples.Select(x => (double)x.AllocatedBytes)),
-                Median(eagerSamples.Select(x => x.LexAndAdaptMs!.Value)),
-                Median(eagerSamples.Select(x => x.LexerMs!.Value)),
-                Median(antlrSamples.Select(x => x.LexerMs!.Value)),
-                Median(eagerSamples.Select(x => x.LexAndAdaptMs!.Value - x.LexerMs!.Value)),
-                Median(antlrSamples.Select(x => x.LexAndAdaptMs!.Value - x.LexerMs!.Value)));
-            Console.WriteLine($"TOKEN A/B eager={result.TokenOptimization.EagerMedianMs:0.0}ms deferred={result.Warm.AntlrMedianMs:0.0}ms " +
-                $"adaptOnly={result.TokenOptimization.EagerAdaptOnlyMedianMs:0.0}/{result.TokenOptimization.DeferredAdaptOnlyMedianMs:0.0}ms " +
-                $"allocBytes={result.TokenOptimization.EagerMedianAllocatedBytes:0}/{result.Warm.AntlrMedianAllocatedBytes:0}");
+                Median(antlrSamples.Select(x => x.LexAndAdaptMs!.Value)),
+                Median(antlrSamples.Select(x => x.AstBuildMs!.Value)));
+            Console.WriteLine($"AST VISITOR median={result.Warm.AntlrAstBuildMedianMs:0.0}ms");
             Console.WriteLine($"WARM PASS runs={warmRuns} legacyMedian={result.Warm.LegacyMedianMs:0.0}ms antlrMedian={result.Warm.AntlrMedianMs:0.0}ms " +
                 $"lexAdaptMedian={result.Warm.AntlrLexAndAdaptMedianMs:0.0}ms ratio={result.Warm.AntlrMedianMs / result.Warm.LegacyMedianMs:0.00}x " +
                 $"allocBytes={result.Warm.LegacyMedianAllocatedBytes:0}/{result.Warm.AntlrMedianAllocatedBytes:0}");
@@ -399,6 +382,27 @@ try
                 end
             end
             """,
+        ["ast-spans-and-values"] = """
+            world game
+            state counter: int = 0
+            var cycle = new-cycle
+            add cycle hello once
+                when true
+                nar:   Hello there. // comment
+                olivia:   "hello" insta: (getAspect actor)
+            end
+            def example things: List<LogicObj> ret bool:
+                var a: int = 1 + 2 * 3
+                a++
+                actor.flag = true
+                actor.action flag: false
+                for item in things:
+                    item.use
+                end
+                ret not (a == 2) or false
+            end
+            next cycle
+            """,
         ["query-and-types"] = """
             world game
             def example things: List<LogicObj> flag: bool ret bool:
@@ -435,16 +439,16 @@ catch (Exception ex)
 var passed = files.Any(x => !x.Path.StartsWith("<fixture:", StringComparison.Ordinal)) &&
     files.All(x => x.Passed) && failures.Count == 0;
 var realFiles = files.Where(x => !x.Path.StartsWith("<fixture:", StringComparison.Ordinal)).ToArray();
-var warmRealFiles = realFiles.Where(x => x.Passed && x.Warm != null && x.TokenOptimization != null && x.Stream != null).ToArray();
+var warmRealFiles = realFiles.Where(x => x.Passed && x.Warm != null && x.Ast?.Equal == true).ToArray();
 bool warmComplete = warmRuns > 0 && realFiles.Length > 0 &&
     warmRealFiles.Length == realFiles.Length && failures.Count == 0;
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-8a-streaming-structure-probe", mode, budgetMs, hardLimitMs, warmRuns,
+    phase = "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
     isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
-    warmupRunsPerParser = 2, antlrBuildsAst = false, legacyBuildsAst = true,
-    streamBuildsParseTree = false, streamBuildsAst = false,
+    warmupRunsPerParser = 2, antlrBuildsAst = true, legacyBuildsAst = true,
+    strictAstComparison = true,
     totalMs = timer.Elapsed.TotalMilliseconds,
     warmCorpus = new
     {
@@ -455,14 +459,9 @@ var report = new
         legacySumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.LegacyMedianMs) : null,
         antlrSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) : null,
         antlrLexAndAdaptSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrLexAndAdaptMedianMs) : null,
-        eagerAntlrSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.TokenOptimization!.EagerMedianMs) : null,
-        eagerAntlrAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.TokenOptimization!.EagerMedianAllocatedBytes) : null,
-        deferredAntlrAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianAllocatedBytes) : null,
+        antlrAstBuildSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrAstBuildMedianMs) : null,
+        antlrAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianAllocatedBytes) : null,
         legacyAllocationBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.LegacyMedianAllocatedBytes) : null,
-        eagerAdaptOnlySumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.TokenOptimization!.EagerAdaptOnlyMedianMs) : null,
-        deferredAdaptOnlySumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.TokenOptimization!.DeferredAdaptOnlyMedianMs) : null,
-        streamSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Stream!.MedianMs) : null,
-        streamSumOfMedianAllocatedBytes = warmComplete ? (double?)warmRealFiles.Sum(x => x.Stream!.MedianAllocatedBytes) : null,
         ratio = warmComplete ? (double?)(warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) /
             warmRealFiles.Sum(x => x.Warm!.LegacyMedianMs)) : null
     },
@@ -471,6 +470,9 @@ var report = new
         failedFiles = files.Count(x => !x.Passed), legacyDeclarations = files.Sum(x => x.LegacyDeclarations),
         antlrDeclarations = files.Sum(x => x.AntlrDeclarations),
         legacyStatements = files.Sum(x => x.LegacyStatements), antlrStatements = files.Sum(x => x.AntlrStatements),
+        astEquivalentFiles = files.Count(x => x.Ast?.Equal == true),
+        astDifferenceCount = files.Sum(x => x.Ast?.DifferenceCount ?? 0),
+        astSpanDifferenceCount = files.Sum(x => x.Ast?.SpanDifferenceCount ?? 0),
         legacyMs = files.Sum(x => x.LegacyMs),
         antlrMs = files.Sum(x => x.AntlrMs) }
 };
@@ -544,15 +546,10 @@ static string? Git(string cwd)
     catch { return null; }
 }
 
-sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs, double? LexerMs = null);
-sealed record TokenOptimizationComparison(TimingSample[] EagerSamples, double EagerMedianMs,
-    double EagerMedianAllocatedBytes, double EagerLexAndAdaptMedianMs,
-    double EagerLexerMedianMs, double DeferredLexerMedianMs,
-    double EagerAdaptOnlyMedianMs, double DeferredAdaptOnlyMedianMs);
+sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs, double? LexerMs = null, double? AstBuildMs = null);
 sealed record WarmComparison(TimingSample[] LegacySamples, TimingSample[] AntlrSamples,
     double LegacyMedianMs, double AntlrMedianMs, double LegacyMedianAllocatedBytes,
-    double AntlrMedianAllocatedBytes, double AntlrLexAndAdaptMedianMs);
-sealed record StreamComparison(TimingSample[] Samples, double MedianMs, double MedianAllocatedBytes, double LexAndAdaptMedianMs);
+    double AntlrMedianAllocatedBytes, double AntlrLexAndAdaptMedianMs, double AntlrAstBuildMedianMs);
 sealed record DeclarationDifference(int Index, int? LegacyOffset, int? AntlrOffset);
 sealed record FileResult(string Path, int Characters, string? LegacyWorld, int LegacyDeclarations,
     double LegacyMs, DslDiagnostic[] LegacyDiagnostics)
@@ -573,12 +570,12 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public bool Passed { get; set; }
     public bool TimedOut { get; set; }
     public WarmComparison? Warm { get; set; }
-    public StreamComparison? Stream { get; set; }
+    public AstComparison.Result? Ast { get; set; }
+    public double AstBuildMs { get; set; }
     public string? PredictionMode { get; set; }
     public double LexAndAdaptMs { get; set; }
     public double LexerMs { get; set; }
     public bool FramedTokenEquivalence { get; set; }
-    public TokenOptimizationComparison? TokenOptimization { get; set; }
     public double WorkerElapsedMs { get; set; }
     public AntlrFrontend.AttemptMetrics[] Attempts { get; set; } = Array.Empty<AntlrFrontend.AttemptMetrics>();
     public string[] WorkerLog { get; set; } = Array.Empty<string>();
