@@ -26,6 +26,10 @@ var root = Path.GetFullPath(Option("--root") ??
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
 if (args.Contains("--migrate-explicit-calls", StringComparer.Ordinal))
     return await ExplicitCallMigration.RunAsync(root, reportPath, Option("--project"));
+if (args.Contains("--explicit-ast", StringComparer.Ordinal))
+    return await ExplicitAstBenchmark.RunAsync(root, reportPath, Option("--project"),
+        Option("--baseline-root"), Option("--baseline-ref") ?? "1092d818d7dbaa82dd0ae6e4c54fcdbaf6a07976",
+        int.Parse(Option("--warm-runs") ?? "7", System.Globalization.CultureInfo.InvariantCulture));
 // SLL with LL fallback is the best aggregate result so far.
 var mode = Option("--mode") ?? "sll-ll";
 var syntaxProfile = args.Contains("--syntax-profile", StringComparer.Ordinal);

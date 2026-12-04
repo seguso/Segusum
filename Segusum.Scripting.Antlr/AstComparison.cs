@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Segusum.Scripting.Core;
+using Segusum.Scripting.Semantics;
 
 namespace Segusum.Scripting.Antlr;
 
@@ -18,7 +19,7 @@ internal static class AstComparison
 
     private static readonly Dictionary<Type, PropertyInfo[]> Properties = new();
 
-    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40, bool groupedWhereMigration = false)
+    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40, bool groupedWhereMigration = false, BoundModel? explicitMigrationBaseline = null)
     {
         int count = 0, spanCount = 0;
         var examples = new List<Difference>();
@@ -31,10 +32,26 @@ internal static class AstComparison
         }
         void Walk(object? a, object? b, string path, bool span = false)
         {
+            if (explicitMigrationBaseline != null)
+            {
+                // Relocated source offsets and syntactic grouping wrappers
+                // are expected; operator/operand tree shape is NOT ignored.
+                while (a is ParenthesizedExpression ap) a = ap.Expression;
+                while (b is ParenthesizedExpression bp) b = bp.Expression;
+                if (a is DslExpression expr && explicitMigrationBaseline.Values.TryGetValue(expr, out var value) &&
+                    value.Kind is BoundSymbolKind.Function or BoundSymbolKind.CSharpMethod)
+                {
+                    if (a is IdentifierExpression identifier)
+                        a = new CallExpression(identifier.Name, Array.Empty<DslArgument>(), identifier.Span) { NameSpan = identifier.Span };
+                    else if (a is MemberAccessExpression member)
+                        a = new CallExpression(member.MemberName, Array.Empty<DslArgument>(), member.Span)
+                        { Receiver = member.Receiver, NameSpan = member.MemberSpan };
+                }
+            }
             if (a == null || b == null)
             { if (a != b) Mismatch(path, a, b, span); return; }
             if (a is SourceSpan sa && b is SourceSpan sb)
-            { if (!groupedWhereMigration && sa != sb) Mismatch(path, sa, sb, true); return; }
+            { if (!groupedWhereMigration && explicitMigrationBaseline == null && sa != sb) Mismatch(path, sa, sb, true); return; }
             if (a is string || b is string || a.GetType().IsPrimitive || b.GetType().IsPrimitive || a is decimal || b is decimal)
             { if (!Equals(a, b)) Mismatch(path, a, b, span); return; }
             if (a is ITuple ta && b is ITuple tb)
