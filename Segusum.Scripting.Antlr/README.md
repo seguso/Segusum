@@ -103,3 +103,34 @@ slower, retain the handwritten parser and improve recovery there.
 
 Use the same --no-restore command and send the JSON, even on failure. The
 hard worker timeout remains 22 seconds with the default budget.
+
+## Correctness and steady-state comparison (7d)
+
+7c eliminated all timeouts and matched declaration/statement counts on the
+seven real Litgir files, but six files had syntax errors. The last argument
+of a block condition (e.g. `if objectiveIsCurrent someObjective:`) was
+incorrectly eligible for the named-argument predicate. Restore the legacy
+lookahead check for NL/EOF after the colon and add a focused regression
+fixture. The rest of the grammar and framing design are unchanged.
+
+Default prediction is now LL directly. The profiled cold correctness check
+still uses the isolated worker. On a pass, the same worker runs two untimed
+warmups per parser and five measured full parses per parser, alternating
+order. No previously parsed AST or parse tree is reused. The ANTLR warm
+path uses the normal generated parser, not the instrumented simulator;
+the timeout checks and parse-tree construction remain enabled. Legacy
+optional logging is disabled in the worker; its normal internal counters
+are unchanged. Timing excludes post-parse validation and the allocation
+count covers the calling thread only. The JSON reports individual runs,
+medians, lexer/adaptation cost, allocation medians and a corpus sum of
+per-file medians only if every real file succeeds. Each source still has
+its own worker, so these are warmed per-source runs, not a shared
+whole-project process benchmark.
+
+Run **DSL: ANTLR warm benchmark Litgir (tranche 7d)** after the existing
+NuGet restore. Optional `-- --warm-runs 0` disables the repeated benchmark;
+`-- --mode sll-ll` retains the earlier SLL/LL strategy for comparison.
+The default hard deadline remains 22 seconds per worker including all
+repetitions. ANTLR does not yet build Syntax.cs ASTs: even comparable
+parse-tree latency is only a feasibility result, not a final migration
+decision. Do not compare failed syntax runs as successful parsing.

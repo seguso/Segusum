@@ -113,7 +113,7 @@ public static class AntlrFrontend
     public sealed record AttemptMetrics(string Mode, double ElapsedMs, string Outcome, IReadOnlyList<DecisionMetrics> HotDecisions);
 
     public static ParseResult Parse(DslSource source, CancellationToken cancellationToken = default,
-        TimeSpan? attemptBudget = null, bool llOnly = false)
+        TimeSpan? attemptBudget = null, bool llOnly = false, bool profile = true)
     {
         var lexTimer = Stopwatch.StartNew();
         var lexerDiagnostics = new List<DslDiagnostic>();
@@ -139,7 +139,7 @@ public static class AntlrFrontend
             });
         }
         int originalTokenCount = adapted.Count;
-        adapted = LogicalTokenFramer.Frame(source, adapted, cancellationToken);
+        adapted = LogicalTokenFramer.Frame(source, adapted, cancellationToken, profile);
         int rawPayloadCount = adapted.Count(t => t.Type == SegGrammarParser.RAW_TEXT);
         lexTimer.Stop();
         var budget = attemptBudget ?? TimeSpan.FromSeconds(8);
@@ -152,16 +152,22 @@ public static class AntlrFrontend
             timeout.CancelAfter(budget);
             var ct = timeout.Token;
             var stream = new CheckedTokenStream(new ListTokenSource(adapted, source.Path), ct);
-            var parser = new InstrumentedParser(stream, ct, sll);
+            // Benchmark the ordinary generated parser without a simulator
+            // override allocating and timing every adaptive prediction.
+            SegGrammarParser parser = profile
+                ? new InstrumentedParser(stream, ct, sll)
+                : new SegGrammarParser(stream);
+            parser.Interpreter.PredictionMode = sll ? PredictionMode.SLL : PredictionMode.LL;
+            var simulator = (parser as InstrumentedParser)?.Simulator;
             var syntaxDiagnostics = new List<SyntaxIssue>();
             parser.RemoveErrorListeners();
             parser.AddErrorListener(new ErrorCollector(syntaxDiagnostics));
             if (sll) parser.ErrorHandler = new BailErrorStrategy();
             var timer = Stopwatch.StartNew();
             var outcome = "error";
-            using var heartbeat = new Timer(_ => parser.Simulator.LogProgress(mode),
+            using var heartbeat = simulator == null ? null : new Timer(_ => simulator.LogProgress(mode),
                 null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
-            Console.Error.WriteLine($"antlrAttempt mode={mode} tokens={adapted.Count} budgetMs={budget.TotalMilliseconds:0}");
+            if (profile) Console.Error.WriteLine($"antlrAttempt mode={mode} tokens={adapted.Count} budgetMs={budget.TotalMilliseconds:0}");
             try
             {
                 var tree = parser.document();
@@ -172,21 +178,24 @@ public static class AntlrFrontend
             catch (ParseCanceledException) when (sll && !ct.IsCancellationRequested)
             {
                 outcome = "bail-fallback";
-                Console.Error.WriteLine("antlrFallback reason=sll-syntax-or-context-conflict");
+                if (profile) Console.Error.WriteLine("antlrFallback reason=sll-syntax-or-context-conflict");
                 return (null, syntaxDiagnostics);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
             {
                 outcome = "timeout";
-                throw new TimeoutException($"ANTLR {mode} exceeded {budget.TotalMilliseconds:0} ms; {parser.Simulator.LastLocation}");
+                throw new TimeoutException($"ANTLR {mode} exceeded {budget.TotalMilliseconds:0} ms; {simulator?.LastLocation ?? "unprofiled"}");
             }
             finally
             {
-                var metrics = parser.Simulator.Metrics();
+                var metrics = simulator?.Metrics() ?? Array.Empty<DecisionMetrics>();
                 attempts.Add(new AttemptMetrics(mode, timer.Elapsed.TotalMilliseconds, outcome, metrics));
-                Console.Error.WriteLine($"antlrAttemptEnd mode={mode} outcome={outcome} elapsedMs={timer.Elapsed.TotalMilliseconds:0.0} last={parser.Simulator.LastLocation}");
-                foreach (var m in metrics.Take(8))
-                    Console.Error.WriteLine($"antlrDecision mode={mode} decision={m.Decision} rule={m.Rule} calls={m.Calls} totalMs={m.TotalMs:0.0} maxMs={m.MaxMs:0.0}");
+                if (profile)
+                {
+                    Console.Error.WriteLine($"antlrAttemptEnd mode={mode} outcome={outcome} elapsedMs={timer.Elapsed.TotalMilliseconds:0.0} last={simulator?.LastLocation}");
+                    foreach (var m in metrics.Take(8))
+                        Console.Error.WriteLine($"antlrDecision mode={mode} decision={m.Decision} rule={m.Rule} calls={m.Calls} totalMs={m.TotalMs:0.0} maxMs={m.MaxMs:0.0}");
+                }
             }
         }
 

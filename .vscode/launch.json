@@ -2,6 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "DSL: ANTLR warm benchmark Litgir (tranche 7d)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "DSL: ANTLR grammar Litgir (tranche 7)",
             "type": "node-terminal",
             "request": "launch",

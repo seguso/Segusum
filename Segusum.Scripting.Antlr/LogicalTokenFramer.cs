@@ -23,7 +23,7 @@ internal static class LogicalTokenFramer
         or END or RET or FOR or NAMED_CUTSCENE or CALL or MAKES_NO_SENSE or PREVENT_ROOM_CHANGE
         or MARK_HAPPENED_ONCE or MARK_HAPPENED or FINISH_GAME or DO_NOT_ADVANCE_TIME or TEXT_INPUT;
 
-    public static List<IToken> Frame(DslSource source, List<IToken> input, CancellationToken ct)
+    public static List<IToken> Frame(DslSource source, List<IToken> input, CancellationToken ct, bool profile = true)
     {
         var result = new List<IToken>(input.Count);
         var logical = new List<IToken>();
@@ -149,7 +149,7 @@ internal static class LogicalTokenFramer
             Append(token);
             i++;
         }
-        Console.Error.WriteLine($"antlrFrame originalTokens={input.Count} normalizedTokens={result.Count} rawPayloads={rawCount}");
+        if (profile) Console.Error.WriteLine($"antlrFrame originalTokens={input.Count} normalizedTokens={result.Count} rawPayloads={rawCount}");
         return result;
     }
 }

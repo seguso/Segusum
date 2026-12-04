@@ -21,11 +21,15 @@ var reportPath = Path.GetFullPath(Option("--report") ?? Path.Combine(Path.GetTem
 var root = Path.GetFullPath(Option("--root") ??
     new[] { "../Litgir/WebApiLitGir", "../litgir/WebApiLitGir" }
         .FirstOrDefault(Directory.Exists) ?? "../Litgir/WebApiLitGir");
-var mode = Option("--mode") ?? "sll-ll";
+// LL directly avoids paying for a known SLL failure before a full parse.
+var mode = Option("--mode") ?? "ll";
 if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
 var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
 if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
-var hardLimitMs = checked(budgetMs * (mode == "ll" ? 1 : 2) + 6000);
+var warmRuns = int.Parse(Option("--warm-runs") ?? "5", System.Globalization.CultureInfo.InvariantCulture);
+if (warmRuns < 0 || warmRuns > 20) throw new ArgumentOutOfRangeException("--warm-runs");
+// Keep the old 22 s hard deadline by default, including all warm repetitions.
+var hardLimitMs = checked(budgetMs * 2 + 6000);
 var files = new List<FileResult>();
 var failures = new List<string>();
 var timer = Stopwatch.StartNew();
@@ -44,6 +48,42 @@ FileResult Check(string path, string text)
         LegacyStatements = CountLegacyStatements(legacy.Document)
     };
     var antlrTimer = Stopwatch.StartNew();
+    void CheckAntlr(AntlrFrontend.ParseResult p)
+    {
+        if (p.LexerDiagnostics.Count != 0 || p.SyntaxDiagnostics.Count != 0 ||
+            !string.Equals(p.Tree.word()?.GetText(), legacy.Document.WorldId, StringComparison.Ordinal) ||
+            !p.Tree.declaration().Select(d => d.Start.StartIndex).SequenceEqual(legacyDeclarations) ||
+            CountAntlrStatements(p.Tree) != result.LegacyStatements)
+            throw new InvalidOperationException("Warm ANTLR run disagreed with the valid baseline: " + path);
+    }
+    void CheckLegacy(DslDocument document, IReadOnlyList<DslDiagnostic> diagnostics)
+    {
+        if (diagnostics.Count != 0 || document.WorldId != legacy.Document.WorldId ||
+            !document.Declarations.Select(d => d.Span.Start).SequenceEqual(legacyDeclarations) ||
+            CountLegacyStatements(document) != result.LegacyStatements)
+            throw new InvalidOperationException("Warm legacy run disagreed with the baseline: " + path);
+    }
+    TimingSample RunLegacy()
+    {
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var started = Stopwatch.GetTimestamp();
+        var p = DslParser.Parse(source);
+        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        CheckLegacy(p.Document, p.Diagnostics);
+        return new TimingSample(elapsed, bytes, null);
+    }
+    TimingSample RunAntlr()
+    {
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var started = Stopwatch.GetTimestamp();
+        var p = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs),
+            llOnly: mode == "ll", profile: false);
+        var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        CheckAntlr(p);
+        return new TimingSample(elapsed, bytes, p.LexAndAdaptMs);
+    }
     try
     {
         var parsed = AntlrFrontend.Parse(source, attemptBudget: TimeSpan.FromMilliseconds(budgetMs), llOnly: mode == "ll");
@@ -82,7 +122,59 @@ FileResult Check(string path, string text)
         $"statements={result.LegacyStatements}/{result.AntlrStatements} legacy={result.LegacyMs:0.0}ms antlr={result.AntlrMs:0.0}ms errors={result.LegacyDiagnostics.Length}/{result.AntlrDiagnostics.Length}");
     foreach (var issue in result.AntlrDiagnostics.Take(8))
         Console.WriteLine($"  {issue.Line}:{issue.Column} {issue.Message}");
+    // Run timings only for sources that passed the independent profiled
+    // correctness check. New lexer, framer, parser and tree on each run;
+    // ANTLR's normal static prediction caches and JIT may stay warm.
+    if (result.Passed && warmRuns > 0)
+    {
+        try
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                _ = RunLegacy();
+                _ = RunAntlr();
+            }
+            var legacySamples = new List<TimingSample>();
+            var antlrSamples = new List<TimingSample>();
+            for (int i = 0; i < warmRuns; i++)
+            {
+                // Alternate order to limit GC/thermal/order bias.
+                if (i % 2 == 0)
+                {
+                    legacySamples.Add(RunLegacy());
+                    antlrSamples.Add(RunAntlr());
+                }
+                else
+                {
+                    antlrSamples.Add(RunAntlr());
+                    legacySamples.Add(RunLegacy());
+                }
+            }
+            result.Warm = new WarmComparison(
+                legacySamples.ToArray(), antlrSamples.ToArray(),
+                Median(legacySamples.Select(x => x.Ms)), Median(antlrSamples.Select(x => x.Ms)),
+                Median(legacySamples.Select(x => (double)x.AllocatedBytes)),
+                Median(antlrSamples.Select(x => (double)x.AllocatedBytes)),
+                Median(antlrSamples.Select(x => x.LexAndAdaptMs!.Value)));
+            Console.WriteLine($"WARM PASS runs={warmRuns} legacyMedian={result.Warm.LegacyMedianMs:0.0}ms antlrMedian={result.Warm.AntlrMedianMs:0.0}ms " +
+                $"lexAdaptMedian={result.Warm.AntlrLexAndAdaptMedianMs:0.0}ms ratio={result.Warm.AntlrMedianMs / result.Warm.LegacyMedianMs:0.00}x " +
+                $"allocBytes={result.Warm.LegacyMedianAllocatedBytes:0}/{result.Warm.AntlrMedianAllocatedBytes:0}");
+        }
+        catch (Exception ex)
+        {
+            result.Passed = false;
+            result.TimedOut = ex is TimeoutException;
+            result.Failure = "Warm comparison failed: " + ex;
+            Console.Error.WriteLine(result.Failure);
+        }
+    }
     return result;
+}
+
+static double Median(IEnumerable<double> values)
+{
+    var a = values.OrderBy(x => x).ToArray();
+    return a.Length % 2 == 0 ? (a[a.Length / 2 - 1] + a[a.Length / 2]) / 2 : a[a.Length / 2];
 }
 
 // The parent launches one child per source. A cancellation check cannot
@@ -127,8 +219,12 @@ FileResult CheckIsolated(string path, string content)
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             CreateNoWindow = true
         };
+        // No optional legacy profiling output during timed runs. This does
+        // not alter the user's environment or the legacy internal counters.
+        psi.Environment.Remove("SEGUSUM_DSL_PROFILE");
         foreach (var arg in new[] { typeof(AntlrFrontend).Assembly.Location, "--worker", input,
-            "--name", path, "--worker-result", output, "--mode", mode, "--budget-ms", budgetMs.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+            "--name", path, "--worker-result", output, "--mode", mode, "--budget-ms", budgetMs.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--warm-runs", warmRuns.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(arg);
         using var child = new Process { StartInfo = psi };
         void Log(string? line)
@@ -251,6 +347,22 @@ try
                 ret
             end
             """,
+        ["named-argument-versus-block-colon"] = """
+            world game
+            def example:
+                if objectiveIsCurrent someObjective:
+                    helper flag: true
+                elif actor.isIn room:
+                    helper other flag: false
+                else:
+                    for item in objectsFor actor:
+                        if test flag: true:
+                            nar: Unambiguous.
+                        end
+                    end
+                end
+            end
+            """,
         ["query-and-types"] = """
             world game
             def example things: List<LogicObj> flag: bool ret bool:
@@ -286,11 +398,29 @@ catch (Exception ex)
 }
 var passed = files.Any(x => !x.Path.StartsWith("<fixture:", StringComparison.Ordinal)) &&
     files.All(x => x.Passed) && failures.Count == 0;
+var realFiles = files.Where(x => !x.Path.StartsWith("<fixture:", StringComparison.Ordinal)).ToArray();
+var warmRealFiles = realFiles.Where(x => x.Passed && x.Warm != null).ToArray();
+bool warmComplete = warmRuns > 0 && realFiles.Length > 0 &&
+    warmRealFiles.Length == realFiles.Length && failures.Count == 0;
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = "tranche-7c-logical-framing", mode, budgetMs, hardLimitMs,
-    isolatedColdWorkers = true, totalMs = timer.Elapsed.TotalMilliseconds,
+    phase = "tranche-7d-correctness-and-warm-benchmark", mode, budgetMs, hardLimitMs, warmRuns,
+    isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
+    warmupRunsPerParser = 2, antlrBuildsAst = false, legacyBuildsAst = true,
+    totalMs = timer.Elapsed.TotalMilliseconds,
+    warmCorpus = new
+    {
+        complete = warmComplete,
+        realFiles = realFiles.Length,
+        measuredFiles = warmRealFiles.Length,
+        // A sum of per-file medians, not a single corpus parse latency.
+        legacySumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.LegacyMedianMs) : null,
+        antlrSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) : null,
+        antlrLexAndAdaptSumOfMediansMs = warmComplete ? (double?)warmRealFiles.Sum(x => x.Warm!.AntlrLexAndAdaptMedianMs) : null,
+        ratio = warmComplete ? (double?)(warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs) /
+            warmRealFiles.Sum(x => x.Warm!.LegacyMedianMs)) : null
+    },
     files, failures, passed,
     summary = new { checkedFiles = files.Count, passedFiles = files.Count(x => x.Passed),
         failedFiles = files.Count(x => !x.Passed), legacyDeclarations = files.Sum(x => x.LegacyDeclarations),
@@ -304,6 +434,10 @@ File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerialize
     WriteIndented = true,
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase
 }));
+if (warmComplete)
+    Console.WriteLine($"WARM CORPUS: sum of per-file medians legacy={warmRealFiles.Sum(x => x.Warm!.LegacyMedianMs):0.0}ms antlr={warmRealFiles.Sum(x => x.Warm!.AntlrMedianMs):0.0}ms");
+else if (warmRuns > 0)
+    Console.WriteLine($"WARM CORPUS incomplete: {warmRealFiles.Length}/{realFiles.Length} valid measured files");
 Console.WriteLine($"ANTLR grammar smoke: {(passed ? "PASS" : "FAIL")} ({files.Count(x => x.Passed)}/{files.Count})");
 Console.WriteLine("ANTLR grammar report: " + reportPath);
 return passed ? 0 : 1;
@@ -367,6 +501,10 @@ static string? Git(string cwd)
     catch { return null; }
 }
 
+sealed record TimingSample(double Ms, long AllocatedBytes, double? LexAndAdaptMs);
+sealed record WarmComparison(TimingSample[] LegacySamples, TimingSample[] AntlrSamples,
+    double LegacyMedianMs, double AntlrMedianMs, double LegacyMedianAllocatedBytes,
+    double AntlrMedianAllocatedBytes, double AntlrLexAndAdaptMedianMs);
 sealed record DeclarationDifference(int Index, int? LegacyOffset, int? AntlrOffset);
 sealed record FileResult(string Path, int Characters, string? LegacyWorld, int LegacyDeclarations,
     double LegacyMs, DslDiagnostic[] LegacyDiagnostics)
@@ -386,6 +524,7 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public string? Failure { get; set; }
     public bool Passed { get; set; }
     public bool TimedOut { get; set; }
+    public WarmComparison? Warm { get; set; }
     public string? PredictionMode { get; set; }
     public double LexAndAdaptMs { get; set; }
     public double WorkerElapsedMs { get; set; }

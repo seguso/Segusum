@@ -8,7 +8,8 @@ grammar SegGrammar;
     private bool NamedArgumentStart() {
         int type = TokenStream.LA(1);
         return (type == ID || (type >= WORLD && type <= WAS_SEEN_AT_LEAST_ONCE))
-            && TokenStream.LA(2) == COLON;
+            && TokenStream.LA(2) == COLON
+            && TokenStream.LA(3) != NL && TokenStream.LA(3) != TokenConstants.EOF;
     }
     private bool NotSelectBoundary(bool selectBoundary) {
         return !selectBoundary || TokenStream.LA(1) != SELECT;

@@ -172,3 +172,19 @@ claim compatibility for every legacy same-line or contextual-keyword case.
 Evaluate corpus correctness and elapsed times before deciding whether
 further ANTLR migration is worthwhile. If not, retain the existing parser
 and improve its recovery and editor diagnostics.
+
+### Tranche 7d: named-argument boundary and warm timings
+
+7c completed all sources without timeout, matching all declaration and
+statement counts, but six of seven real files had syntax errors. Restore
+the legacy named-argument check (colon must not be followed by NL/EOF).
+Add a regression fixture with positional conditions, named arguments
+and for/elif headers. Default to LL directly. Keep the bounded profiled
+cold correctness check, then for each passing source run two warmups and
+five measured parses of each frontend in the same isolated worker.
+Alternate execution order, disable ANTLR adaptive-decision instrumentation
+during warm runs, retain cancellation and parse-tree generation, verify
+each repeated result. Report medians and thread allocations and only
+aggregate valid complete corpus runs. Existing parser and source syntax
+are unchanged. ANTLR still has no AST builder; final apples-to-apples
+performance and semantic equivalence remain to be established.
