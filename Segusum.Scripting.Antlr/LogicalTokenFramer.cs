@@ -11,15 +11,23 @@ namespace Segusum.Scripting.Antlr;
 /// </summary>
 // The original lexer determines the first narrative token and physical
 // terminator, which are significant for the legacy AST's raw-text spans.
-internal sealed class RawPayloadToken(int start, int end, string text, SourceSpan marker,
-    SourceSpan first, SourceSpan boundary) : CommonToken(RAW_TEXT, text)
+internal sealed class RawPayloadToken : CommonToken
 {
-    public SourceSpan FirstSpan { get; } = first;
-    public SourceSpan BoundarySpan { get; } = boundary;
-    public void SetLocation()
+    public SourceSpan FirstSpan { get; }
+    public SourceSpan BoundarySpan { get; }
+
+    public RawPayloadToken(int payloadStart, int payloadEnd, string text, SourceSpan marker,
+        SourceSpan first, SourceSpan boundary) : base(RAW_TEXT, text)
     {
-        StartIndex = start; StopIndex = end - 1;
-        Line = marker.Line; Column = marker.Column - 1 + marker.Length;
+        // Initialize directly from the constructor arguments. CommonToken
+        // has inherited start/stop fields; do not shadow them with primary
+        // constructor parameters and read them later in a method.
+        StartIndex = payloadStart;
+        StopIndex = payloadEnd - 1;
+        Line = marker.Line;
+        Column = marker.Column - 1 + marker.Length;
+        FirstSpan = first;
+        BoundarySpan = boundary;
     }
 }
 
@@ -179,7 +187,6 @@ internal static class LogicalTokenFramer
                     var payload = new RawPayloadToken(start, payloadEnd,
                         source.Text.Substring(start, payloadEnd - start), markerSpan,
                         input[first].Span, input[boundary].Span);
-                    payload.SetLocation();
                     logical.Add(payload);
                     rawCount++;
                     if (insta >= 0)
