@@ -25,13 +25,14 @@ var root = Path.GetFullPath(Option("--root") ??
 // SLL with LL fallback is the best aggregate result so far.
 var mode = Option("--mode") ?? "sll-ll";
 var syntaxProfile = args.Contains("--syntax-profile", StringComparer.Ordinal);
+var groupedWhere = args.Contains("--grouped-where", StringComparer.Ordinal);
 if (mode is not ("sll-ll" or "ll")) throw new ArgumentException("--mode must be sll-ll or ll");
 var budgetMs = int.Parse(Option("--budget-ms") ?? "8000", System.Globalization.CultureInfo.InvariantCulture);
 if (budgetMs < 100 || budgetMs > 120000) throw new ArgumentOutOfRangeException("--budget-ms");
 var warmRuns = int.Parse(Option("--warm-runs") ?? "5", System.Globalization.CultureInfo.InvariantCulture);
 if (warmRuns < 0 || warmRuns > 20) throw new ArgumentOutOfRangeException("--warm-runs");
 // Keep the old 22 s hard deadline by default, including all warm repetitions.
-var hardLimitMs = checked((budgetMs * 2 + 6000) * (syntaxProfile ? 2 : 1));
+var hardLimitMs = checked((budgetMs * 2 + 6000) * (syntaxProfile || groupedWhere ? 3 : 1));
 var files = new List<FileResult>();
 var failures = new List<string>();
 var timer = Stopwatch.StartNew();
@@ -227,6 +228,21 @@ FileResult Check(string path, string text)
             Console.Error.WriteLine(result.SyntaxProfileFailure);
         }
     }
+    if (result.Passed && groupedWhere)
+    {
+        try
+        {
+            result.GroupedWhere = GroupedWhereExperiment.Run(source, legacy.Document, budgetMs);
+            Console.WriteLine($"GROUPED WHERE queries={result.GroupedWhere.Queries} edits={result.GroupedWhere.Edits.Length} " +
+                $"original={result.GroupedWhere.Original.MedianMs:0.00}ms grouped={result.GroupedWhere.Grouped.MedianMs:0.00}ms " +
+                $"fallbacks={result.GroupedWhere.Original.FallbackRuns}/{result.GroupedWhere.Grouped.FallbackRuns}");
+        }
+        catch (Exception ex)
+        {
+            result.GroupedWhereFailure = ex.ToString();
+            Console.Error.WriteLine(result.GroupedWhereFailure);
+        }
+    }
     return result;
 }
 
@@ -286,6 +302,7 @@ FileResult CheckIsolated(string path, string content)
             "--warm-runs", warmRuns.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             psi.ArgumentList.Add(arg);
         if (syntaxProfile) psi.ArgumentList.Add("--syntax-profile");
+        if (groupedWhere) psi.ArgumentList.Add("--grouped-where");
         using var child = new Process { StartInfo = psi };
         void Log(string? line)
         {
@@ -454,7 +471,7 @@ try
             end
             """
     };
-    if (syntaxProfile)
+    if (syntaxProfile || groupedWhere)
     {
         // Characterize the real query boundary with and without a grouped
         // condition. These are existing-language fixtures, not a syntax change.
@@ -520,16 +537,34 @@ var rankedDecisions = new[] { "sll-ll", "ll" }.Select(requestedMode => new
             contextSensitivities = g.Sum(x => x.Decision.ContextSensitivities)
         }).OrderByDescending(d => d.totalMs).ToArray()
 }).ToArray();
+var groupedFiles = realFiles.Where(f => f.GroupedWhere != null).ToArray();
+bool groupedComplete = groupedWhere && realFiles.Length > 0 &&
+    files.All(f => f.Passed && f.GroupedWhere != null) && failures.Count == 0;
 var report = new
 {
     root, segusumCommit = Git(Environment.CurrentDirectory), litgirCommit = Git(root),
-    phase = syntaxProfile ? "tranche-8c-syntax-profile" : "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
+    phase = groupedWhere ? "tranche-8d-grouped-where-ab" :
+        syntaxProfile ? "tranche-8c-syntax-profile" : "tranche-8b-visitor-ast-equivalence", mode, budgetMs, hardLimitMs, warmRuns,
     syntaxProfile = syntaxProfile ? new
     {
         complete = profileComplete, measuredRealFiles = profileFiles.Length,
         unprofiledRunsPerMode = 5, profiledRunsPerMode = 1,
         note = "Decision timings are instrumented diagnostic samples, not end-to-end benchmark timings. LL full-context events differ from whole-file SLL bail/fallback.",
         rankedDecisions
+    } : null,
+    groupedWhereExperiment = groupedWhere ? new
+    {
+        complete = groupedComplete, measuredRealFiles = groupedFiles.Length,
+        queries = groupedFiles.Sum(f => f.GroupedWhere!.Queries),
+        alreadyGrouped = groupedFiles.Sum(f => f.GroupedWhere!.AlreadyGrouped),
+        edits = groupedFiles.Sum(f => f.GroupedWhere!.Edits.Length),
+        originalSumOfMediansMs = groupedFiles.Sum(f => f.GroupedWhere!.Original.MedianMs),
+        groupedSumOfMediansMs = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.MedianMs),
+        originalFallbackRuns = groupedFiles.Sum(f => f.GroupedWhere!.Original.FallbackRuns),
+        groupedFallbackRuns = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.FallbackRuns),
+        originalAllocatedBytes = groupedFiles.Sum(f => f.GroupedWhere!.Original.MedianAllocatedBytes),
+        groupedAllocatedBytes = groupedFiles.Sum(f => f.GroupedWhere!.Grouped.MedianAllocatedBytes),
+        note = "Existing grammar, insertion-only in memory. Seven interleaved unprofiled AST runs per variant, followed by separate profiles."
     } : null,
     isolatedColdWorkers = true, warmRepeatsInSameWorker = true, antlrWarmPredictionProfiling = false,
     warmupRunsPerParser = 2, antlrBuildsAst = true, legacyBuildsAst = true,
@@ -572,7 +607,7 @@ else if (warmRuns > 0)
     Console.WriteLine($"WARM CORPUS incomplete: {warmRealFiles.Length}/{realFiles.Length} valid measured files");
 Console.WriteLine($"ANTLR grammar smoke: {(passed ? "PASS" : "FAIL")} ({files.Count(x => x.Passed)}/{files.Count})");
 Console.WriteLine("ANTLR grammar report: " + reportPath);
-return passed && (!syntaxProfile || profileComplete) ? 0 : 1;
+return passed && (!syntaxProfile || profileComplete) && (!groupedWhere || groupedComplete) ? 0 : 1;
 
 static int CountLegacyStatements(DslDocument doc)
 {
@@ -668,4 +703,6 @@ sealed record FileResult(string Path, int Characters, string? LegacyWorld, int L
     public string[] WorkerLog { get; set; } = Array.Empty<string>();
     public ModeProfile[] SyntaxProfiles { get; set; } = Array.Empty<ModeProfile>();
     public string? SyntaxProfileFailure { get; set; }
+    public GroupedWhereExperiment.Result? GroupedWhere { get; set; }
+    public string? GroupedWhereFailure { get; set; }
 }

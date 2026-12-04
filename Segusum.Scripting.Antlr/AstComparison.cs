@@ -18,7 +18,7 @@ internal static class AstComparison
 
     private static readonly Dictionary<Type, PropertyInfo[]> Properties = new();
 
-    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40)
+    public static Result Compare(DslDocument legacy, DslDocument antlr, int exampleLimit = 40, bool groupedWhereMigration = false)
     {
         int count = 0, spanCount = 0;
         var examples = new List<Difference>();
@@ -34,7 +34,7 @@ internal static class AstComparison
             if (a == null || b == null)
             { if (a != b) Mismatch(path, a, b, span); return; }
             if (a is SourceSpan sa && b is SourceSpan sb)
-            { if (sa != sb) Mismatch(path, sa, sb, true); return; }
+            { if (!groupedWhereMigration && sa != sb) Mismatch(path, sa, sb, true); return; }
             if (a is string || b is string || a.GetType().IsPrimitive || b.GetType().IsPrimitive || a is decimal || b is decimal)
             { if (!Equals(a, b)) Mismatch(path, a, b, span); return; }
             if (a is ITuple ta && b is ITuple tb)
@@ -71,7 +71,16 @@ internal static class AstComparison
             }
             if (props.Length == 0) { if (!Equals(a, b)) Mismatch(path, a, b, span); return; }
             foreach (var prop in props)
-                Walk(prop.GetValue(a), prop.GetValue(b), path + "." + prop.Name, span || prop.Name.EndsWith("Span", StringComparison.Ordinal));
+            {
+                object? left = prop.GetValue(a), right = prop.GetValue(b);
+                // Only an added outer WHERE grouping is an intentional AST
+                // change. Existing parentheses elsewhere remain significant.
+                if (groupedWhereMigration && a is ListComprehensionExpression &&
+                    prop.Name == nameof(ListComprehensionExpression.Predicate) &&
+                    left is not ParenthesizedExpression && right is ParenthesizedExpression grouped)
+                    right = grouped.Expression;
+                Walk(left, right, path + "." + prop.Name, span || prop.Name.EndsWith("Span", StringComparison.Ordinal));
+            }
         }
         Walk(legacy, antlr, "Document");
         return new Result(count, spanCount, examples);

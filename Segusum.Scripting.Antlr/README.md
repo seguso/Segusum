@@ -215,3 +215,11 @@ dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --co
 ```
 
 This opt-in experiment retains strict AST/span checks and subprocess isolation. Each valid source gets five uninstrumented full-AST runs per prediction mode, alternating order after two warmups, then one detailed warm diagnostic run per mode. The report ranks adaptive decisions across real files and includes bounded slow/conflict examples with original source offsets and excerpts, whole-file SLL bail sites, and LL full-context/ambiguity/context-sensitivity counts. Instrumented timings are diagnostic, not comparable to the uninstrumented end-to-end times. The six query fixtures isolate simple, call and compound predicates, with and without grouping. They do not change grammar or game files. A profile failure is separate from the existing equivalence result but produces a nonzero process exit code. The optional profile extends the per-worker hard deadline; normal runs retain the existing deadline.
+
+## Tranche 8d: grouped WHERE corpus A/B
+
+```powershell
+dotnet run --project Segusum.Scripting.Antlr/Segusum.Scripting.Antlr.csproj --configuration Benchmark --no-restore -- --grouped-where
+```
+
+This first controlled experiment retains the existing grammar. It identifies list comprehensions from the legacy AST and inserts only missing outer predicate parentheses in memory. It checks migration equivalence (ignoring relocated spans and allowing only the added predicate wrapper), idempotence, and strict legacy/ANTLR AST and spans separately for each variant. Seven interleaved warm full-AST runs per variant, with detailed profiling separately. No changes to author files or exists expressions. The required-parentheses grammar is a separate follow-up after the A/B measurement.
