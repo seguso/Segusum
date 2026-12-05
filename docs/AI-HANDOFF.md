@@ -192,3 +192,17 @@ PresentationMode/bool mismatches, and existing generator/transpiler tests
 fail outside room coverage. Do not treat those failures as room regressions
 without further evidence. Future room aspects preserve the original ordered
 branches and explicit fallback; never globally reset every character.
+
+## Regression stabilization after tranche 13A
+
+The validated room feature is fast-forwarded into main; new work belongs on
+main (consumer remains on masternew). Windows regression baseline: 361/368
+passed. Candidate fixes on main: System import for generated static types;
+outer expression delimiter normalization in migration equivalence; ordered
+collection-builder flattening over Roslyn nodes; corrected obsolete helper,
+condition and unresolved-title expectations; separate binder and downstream
+compiler location checks. New synthetic coverage for nested collection
+arguments. Full regression rerun pending on Windows; do not claim green yet.
+Admin test compilation remains a separate issue. The next room syntax cleanup
+will infer translation from text properties, never from roomId, with legacy
+translation fallback preserved; do not rewrite translation catalogs implicitly.
