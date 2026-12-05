@@ -43,6 +43,12 @@ public sealed record VisualDeclaration(string Name,bool IsAlternatePosition,IRea
     public string Keyword => IsAlternatePosition ? "alternate-position" : "aspect";
     public string RuntimeType => IsAlternatePosition ? "AlternatePosition" : "Aspect";
 }
+public sealed record TextEntityPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
+public sealed record TextEntityDeclaration(string Name,string Keyword,IReadOnlyList<TextEntityPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+    public string RuntimeType => DslTextEntitySemantics.RuntimeType(Keyword);
+}
 public sealed record ObjectivePropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record ObjectiveDeclaration(string Name,IReadOnlyList<ObjectivePropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {

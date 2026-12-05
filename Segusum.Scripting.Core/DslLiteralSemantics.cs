@@ -147,3 +147,24 @@ public static class DslObjectSemantics
         int.TryParse(n.Value, System.Globalization.NumberStyles.AllowLeadingSign,
             System.Globalization.CultureInfo.InvariantCulture, out _);
 }
+
+/// <summary>Constructor-backed static text declarations. IDs are never translated.</summary>
+public static class DslTextEntitySemantics
+{
+    private static readonly IReadOnlyList<string> ExplanationProperties = Array.AsReadOnly(new[] { "serId", "text" });
+    private static readonly IReadOnlyList<string> TextInputProperties = Array.AsReadOnly(new[] {
+        "serId", "shortTitle", "longIntro", "introBeforeSecondTextbox", "preamboloExplanation"
+    });
+
+    public static string RuntimeType(string keyword) => keyword switch
+    {
+        "explanation" => "Explanation",
+        "explanation-with-cont" => "ExplanationWithCont",
+        "text-input" => "TextInput",
+        _ => throw new ArgumentOutOfRangeException(nameof(keyword))
+    };
+    public static IReadOnlyList<string> Properties(string keyword) => keyword == "text-input" ? TextInputProperties : ExplanationProperties;
+    public static IEnumerable<string> RequiredProperties(string keyword) => Properties(keyword).Take(keyword == "text-input" ? 3 : 2);
+    public static bool IsSupported(string keyword, string name) => Properties(keyword).Contains(name, StringComparer.Ordinal);
+    public static bool IsTranslatable(string keyword, string name) => name != "serId" && IsSupported(keyword, name);
+}

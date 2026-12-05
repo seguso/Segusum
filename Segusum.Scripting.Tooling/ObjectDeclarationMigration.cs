@@ -23,9 +23,16 @@ public sealed record VisualMigrationOutput(IReadOnlyDictionary<string, string> S
     public bool Succeeded => Diagnostics.Count == 0;
 }
 
+public sealed record TextEntityMigrationOutput(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
+    int ExplanationCount, int TextInputCount, IReadOnlyList<MigrationDiagnostic> Diagnostics)
+{
+    public bool Succeeded => Diagnostics.Count == 0;
+}
+
 /// <summary>Selective, non-destructive migration of static world entity metadata.</summary>
 public static class ObjectDeclarationMigration
 {
+    private enum Family { Objects, Visuals, TextEntities }
     private sealed record Property(string Name, string Kind, string Value, string Rendered);
     private sealed record Event(int Position, string Text, int Delta);
     private sealed record Entity(string Name, string Type, IReadOnlyList<Property> Properties, string Text, TextSpan Removal);
@@ -34,25 +41,39 @@ public static class ObjectDeclarationMigration
 
     public static ObjectMigrationOutput Migrate(string path, string source, string worldId, string className = "World")
     {
-        var result = MigrateCore(path, source, worldId, className, visuals: false);
+        var result = MigrateCore(path, source, worldId, className, Family.Objects);
         return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
     }
 
     public static VisualMigrationOutput MigrateVisuals(string path, string source, string worldId, string className = "World")
     {
-        var result = MigrateCore(path, source, worldId, className, visuals: true);
+        var result = MigrateCore(path, source, worldId, className, Family.Visuals);
         return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
     }
 
-    private static SelectiveResult MigrateCore(string path, string source, string worldId, string className, bool visuals)
+    public static TextEntityMigrationOutput MigrateTextEntities(string path, string source, string worldId, string className = "World")
     {
-        bool SelectedType(string type) => visuals ? type is "Aspect" or "AlternatePosition" : type is "LogicObj" or "Character";
+        var result = MigrateCore(path, source, worldId, className, Family.TextEntities);
+        return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
+    }
+
+    private static SelectiveResult MigrateCore(string path, string source, string worldId, string className, Family family)
+    {
+        var visuals = family == Family.Visuals;
+        var textEntities = family == Family.TextEntities;
+        bool SelectedType(string type) => family switch
+        {
+            Family.Visuals => type is "Aspect" or "AlternatePosition",
+            Family.TextEntities => type is "Explanation" or "ExplanationWithCont" or "TextInput",
+            _ => type is "LogicObj" or "Character"
+        };
         bool Supported(string name) => visuals ? name == "serId" : DslObjectSemantics.IsSupported(name);
         bool StringProperty(string name) => visuals ? name == "serId" : DslObjectSemantics.IsStringProperty(name);
         bool Translatable(string name) => !visuals && DslObjectSemantics.IsTranslatable(name);
         string Keyword(string type) => type switch
         {
             "Aspect" => "aspect", "AlternatePosition" => "alternate-position",
+            "Explanation" => "explanation", "ExplanationWithCont" => "explanation-with-cont", "TextInput" => "text-input",
             "Character" => "character", _ => "object"
         };
         var tree = CSharpSyntaxTree.ParseText(source, path: path);
@@ -83,62 +104,120 @@ public static class ObjectDeclarationMigration
             var name = variable.Identifier.ValueText;
             if (variable.Identifier.Text != name || !SyntaxFacts.IsValidIdentifier(name) || !names.Add(name))
                 return Fail("Invalid or duplicate entity field name.", variable.SpanStart);
-            if (variable.Initializer?.Value is not ObjectCreationExpressionSyntax creation ||
-                creation.Type.ToString() != type || creation.ArgumentList?.Arguments.Count > 0 ||
-                creation.Initializer is not { } initializer || !initializer.IsKind(SyntaxKind.ObjectInitializerExpression))
-                return Fail("Expected a parameterless object initializer.", variable.SpanStart);
             var events = new List<Event> { new(field.SpanStart, Keyword(type) + " " + name + ":", 1) };
             var properties = new List<Property>();
             var propertyNames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var expression in initializer.Expressions)
+            if (textEntities)
             {
-                if (expression is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
-                    assignment.Left is not IdentifierNameSyntax left || !Supported(left.Identifier.ValueText) ||
-                    !propertyNames.Add(left.Identifier.ValueText))
-                    return Fail("Unknown, duplicate or unsupported object property.", expression.SpanStart);
-                var propertyName = left.Identifier.ValueText;
-                var rhs = assignment.Right;
-                var translated = false;
-                if (rhs is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 0 &&
-                    invocation.Expression is MemberAccessExpressionSyntax method && method.Name.Identifier.ValueText == "translatable")
+                if (variable.Initializer?.Value is not BaseObjectCreationExpressionSyntax constructor ||
+                    (constructor is ObjectCreationExpressionSyntax explicitCreation && explicitCreation.Type.ToString() != type) ||
+                    constructor.Initializer != null || constructor.ArgumentList is not { } arguments)
+                    return Fail("Expected a constructor-only text entity initializer.", variable.SpanStart);
+                var keyword = Keyword(type);
+                var parameterNames = DslTextEntitySemantics.Properties(keyword);
+                var seenNamed = false;
+                for (var i = 0; i < arguments.Arguments.Count; i++)
                 {
-                    rhs = method.Expression;
-                    translated = true;
-                }
-                if (translated && !Translatable(propertyName))
-                    return Fail("Unexpected translation marker on non-text property.", expression.SpanStart);
-                Property? property = null;
-                if (rhs is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) &&
-                    StringProperty(propertyName))
-                {
+                    var argument = arguments.Arguments[i];
+                    if (argument.RefKindKeyword.RawKind != 0)
+                        return Fail("Unsupported ref/out constructor argument.", argument.SpanStart);
+                    string propertyName;
+                    if (argument.NameColon != null)
+                    {
+                        // The explanation constructors are migrated positionally;
+                        // TextInput's named arguments match the approved SEG names.
+                        if (type != "TextInput") return Fail("Named explanation constructor arguments are unsupported.", argument.SpanStart);
+                        seenNamed = true;
+                        propertyName = argument.NameColon.Name.Identifier.ValueText;
+                    }
+                    else
+                    {
+                        if (seenNamed || i >= parameterNames.Count)
+                            return Fail("Unsupported constructor argument ordering or arity.", argument.SpanStart);
+                        propertyName = parameterNames[i];
+                    }
+                    if (!DslTextEntitySemantics.IsSupported(keyword, propertyName) || !propertyNames.Add(propertyName))
+                        return Fail("Unknown or duplicate constructor argument.", argument.SpanStart);
+                    var rhs = argument.Expression;
+                    var translated = false;
+                    if (rhs is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 0 &&
+                        invocation.Expression is MemberAccessExpressionSyntax method && method.Name.Identifier.ValueText == "translatable")
+                    {
+                        rhs = method.Expression;
+                        translated = true;
+                    }
+                    // Do not silently change a deliberately untranslated literal.
+                    if (translated != DslTextEntitySemantics.IsTranslatable(keyword, propertyName))
+                        return Fail("Unexpected translation marker on " + propertyName + ".", argument.SpanStart);
+                    if (rhs is not LiteralExpressionSyntax literal || !literal.IsKind(SyntaxKind.StringLiteralExpression))
+                        return Fail("Expected a constant string constructor argument.", argument.SpanStart);
                     var value = literal.Token.ValueText;
-                    var idProperty = visuals ? "serId" : "loId";
-                    if (propertyName == idProperty && (string.IsNullOrWhiteSpace(value) || !ids.Add((visuals ? type : "LogicObj", value))))
-                        return Fail("Invalid or duplicate " + idProperty + ".", expression.SpanStart);
-                    property = new(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
+                    if (propertyName == "serId" && (string.IsNullOrWhiteSpace(value) || !ids.Add((type, value))))
+                        return Fail("Invalid or duplicate serId.", argument.SpanStart);
+                    var property = new Property(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
+                    properties.Add(property);
+                    events.Add(new(argument.SpanStart, property.Name + " = " + property.Rendered, 0));
                 }
-                else if (!StringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
-                         (boolean.IsKind(SyntaxKind.TrueLiteralExpression) || boolean.IsKind(SyntaxKind.FalseLiteralExpression)))
-                    property = new(propertyName, "bool", boolean.Token.ValueText, boolean.Token.Text);
-                else if (!StringProperty(propertyName) &&
-                         TryInteger(rhs, out var number))
-                {
-                    var value = number.ToString(CultureInfo.InvariantCulture);
-                    property = new(propertyName, "number", value, value);
-                }
-                else if (!StringProperty(propertyName) && rhs is MemberAccessExpressionSyntax access &&
-                         access.Expression is IdentifierNameSyntax enumName && access.Name is IdentifierNameSyntax enumMember)
-                {
-                    var value = enumName.Identifier.ValueText + "." + enumMember.Identifier.ValueText;
-                    property = new(propertyName, "enum", value, value);
-                }
-                if (property == null) return Fail("Unsupported constant initializer for " + propertyName + ".", expression.SpanStart);
-                properties.Add(property);
-                events.Add(new(expression.SpanStart, property.Name + " = " + property.Rendered, 0));
+                if (DslTextEntitySemantics.RequiredProperties(keyword).Any(required => !propertyNames.Contains(required)))
+                    return Fail("Missing required constructor argument.", field.SpanStart);
+                events.Add(new(arguments.CloseParenToken.SpanStart, "end", -1));
             }
-            if (visuals ? !propertyNames.Contains("serId") : !propertyNames.Contains("name") || !propertyNames.Contains("loId"))
-                return Fail(visuals ? "Aspect/alternate-position requires serId." : "Object/character requires name and loId.", field.SpanStart);
-            events.Add(new(initializer.CloseBraceToken.SpanStart, "end", -1));
+            else
+            {
+                if (variable.Initializer?.Value is not ObjectCreationExpressionSyntax creation ||
+                    creation.Type.ToString() != type || creation.ArgumentList?.Arguments.Count > 0 ||
+                    creation.Initializer is not { } initializer || !initializer.IsKind(SyntaxKind.ObjectInitializerExpression))
+                    return Fail("Expected a parameterless object initializer.", variable.SpanStart);
+                foreach (var expression in initializer.Expressions)
+                {
+                    if (expression is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                        assignment.Left is not IdentifierNameSyntax left || !Supported(left.Identifier.ValueText) ||
+                        !propertyNames.Add(left.Identifier.ValueText))
+                        return Fail("Unknown, duplicate or unsupported object property.", expression.SpanStart);
+                    var propertyName = left.Identifier.ValueText;
+                    var rhs = assignment.Right;
+                    var translated = false;
+                    if (rhs is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 0 &&
+                        invocation.Expression is MemberAccessExpressionSyntax method && method.Name.Identifier.ValueText == "translatable")
+                    {
+                        rhs = method.Expression;
+                        translated = true;
+                    }
+                    if (translated && !Translatable(propertyName))
+                        return Fail("Unexpected translation marker on non-text property.", expression.SpanStart);
+                    Property? property = null;
+                    if (rhs is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) &&
+                        StringProperty(propertyName))
+                    {
+                        var value = literal.Token.ValueText;
+                        var idProperty = visuals ? "serId" : "loId";
+                        if (propertyName == idProperty && (string.IsNullOrWhiteSpace(value) || !ids.Add((visuals ? type : "LogicObj", value))))
+                            return Fail("Invalid or duplicate " + idProperty + ".", expression.SpanStart);
+                        property = new(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
+                    }
+                    else if (!StringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
+                             (boolean.IsKind(SyntaxKind.TrueLiteralExpression) || boolean.IsKind(SyntaxKind.FalseLiteralExpression)))
+                        property = new(propertyName, "bool", boolean.Token.ValueText, boolean.Token.Text);
+                    else if (!StringProperty(propertyName) &&
+                             TryInteger(rhs, out var number))
+                    {
+                        var value = number.ToString(CultureInfo.InvariantCulture);
+                        property = new(propertyName, "number", value, value);
+                    }
+                    else if (!StringProperty(propertyName) && rhs is MemberAccessExpressionSyntax access &&
+                             access.Expression is IdentifierNameSyntax enumName && access.Name is IdentifierNameSyntax enumMember)
+                    {
+                        var value = enumName.Identifier.ValueText + "." + enumMember.Identifier.ValueText;
+                        property = new(propertyName, "enum", value, value);
+                    }
+                    if (property == null) return Fail("Unsupported constant initializer for " + propertyName + ".", expression.SpanStart);
+                    properties.Add(property);
+                    events.Add(new(expression.SpanStart, property.Name + " = " + property.Rendered, 0));
+                }
+                if (visuals ? !propertyNames.Contains("serId") : !propertyNames.Contains("name") || !propertyNames.Contains("loId"))
+                    return Fail(visuals ? "Aspect/alternate-position requires serId." : "Object/character requires name and loId.", field.SpanStart);
+                events.Add(new(initializer.CloseBraceToken.SpanStart, "end", -1));
+            }
             // Move the field's own trivia, including directly adjacent leading comments.
             // Detached historical sections remain in the residual C# file.
             var start = field.SpanStart;
@@ -211,7 +290,12 @@ public static class ObjectDeclarationMigration
                 (string Name, DslExpression Value)[] properties;
                 switch (parsed.Document.Declarations[i])
                 {
-                    case ObjectDeclaration actual when !visuals:
+                    case TextEntityDeclaration actual when textEntities:
+                        actualName = actual.Name;
+                        actualType = actual.RuntimeType;
+                        properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
+                        break;
+                    case ObjectDeclaration actual when !visuals && !textEntities:
                         actualName = actual.Name;
                         actualType = actual.RuntimeType;
                         properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
@@ -234,6 +318,14 @@ public static class ObjectDeclarationMigration
             }
             files.Add(name, seg);
             return true;
+        }
+        if (textEntities)
+        {
+            var explanations = entities.Where(x => x.Type is "Explanation" or "ExplanationWithCont").ToArray();
+            var textInputs = entities.Where(x => x.Type == "TextInput").ToArray();
+            if (!AddFile("Explanations.seg", explanations) || !AddFile("TextInputs.seg", textInputs))
+                return Fail("Text entity SEG round-trip failed.");
+            return new(files, remaining.ToString(), explanations.Length, textInputs.Length, Array.Empty<MigrationDiagnostic>());
         }
         if (visuals)
         {

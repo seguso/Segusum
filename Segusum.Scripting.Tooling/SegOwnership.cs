@@ -497,6 +497,7 @@ public static class SegOwnership
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case InvariantConditionsDeclaration invariant: WalkStatements(invariant.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
+            case TextEntityDeclaration textEntity: Add(refs, textEntity.Name); foreach (var p in textEntity.Properties) AddExpression(p.Value, refs); break;
             case VisualDeclaration visual: Add(refs, visual.Name); foreach (var p in visual.Properties) AddExpression(p.Value, refs); break;
             case ObjectDeclaration entity: Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs); break;
             case ObjectiveDeclaration goal: Add(refs, goal.Name); foreach (var p in goal.Properties) AddExpression(p.Value, refs); break;

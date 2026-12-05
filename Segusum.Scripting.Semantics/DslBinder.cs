@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character, Aspect, AlternatePosition }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character, Aspect, AlternatePosition, Explanation, ExplanationWithCont, TextInput }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,10 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case TextEntityDeclaration textEntity:
+                    AddDslIdentity(textEntity.Name, textEntity.Keyword, textEntity.NameSpan);
+                    RecordDslReference(textEntity.Name, textEntity.NameSpan, TextEntityKind(textEntity.Keyword), textEntity.Name, "definition");
+                    break;
                 case VisualDeclaration visual:
                     AddDslIdentity(visual.Name, visual.Keyword, visual.NameSpan);
                     RecordDslReference(visual.Name, visual.NameSpan, visual.IsAlternatePosition ? BoundSymbolKind.AlternatePosition : BoundSymbolKind.Aspect, visual.Name, "definition");
@@ -250,6 +254,7 @@ public sealed class DslBinder
         BindObjectiveDeclarations(declarations);
         BindObjectDeclarations(declarations);
         BindVisualDeclarations(declarations);
+        BindTextEntityDeclarations(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -659,6 +664,103 @@ public sealed class DslBinder
             }
             if (!properties.Contains("serId"))
                 Report("SEGDSL345", "Missing required visual property 'serId'.", visual.NameSpan);
+        }
+    }
+
+    private static BoundSymbolKind TextEntityKind(string keyword) => keyword switch
+    {
+        "explanation" => BoundSymbolKind.Explanation,
+        "explanation-with-cont" => BoundSymbolKind.ExplanationWithCont,
+        _ => BoundSymbolKind.TextInput
+    };
+
+    private void BindTextEntityDeclarations(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var entities = declarations.OfType<TextEntityDeclaration>().ToArray();
+        if (entities.Length == 0) return;
+        var keywords = new[] { "explanation", "explanation-with-cont", "text-input" };
+        var types = keywords.ToDictionary(k => k, k => GetTypeByMetadataName("Seg." + DslTextEntitySemantics.RuntimeType(k)), StringComparer.Ordinal);
+        var ids = keywords.ToDictionary(k => k, k => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+        // Reflection-based lookup includes subclasses. If runtime types overlap,
+        // enforce uniqueness in every applicable lookup domain.
+        IEnumerable<string> Domains(INamedTypeSymbol t) => keywords.Where(k => types[k] is { } baseType &&
+            (SymbolEqualityComparer.Default.Equals(t, baseType) || IsDerivedFrom(t, baseType)));
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>())
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            if (field.IsStatic || SegusumGeneratedSource.IsGenerated(field) || field.Type is not INamedTypeSymbol fieldType) continue;
+            var domains = Domains(fieldType).ToArray();
+            if (domains.Length == 0) continue;
+            foreach (var reference in field.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax(bindCancellation) is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable ||
+                    variable.Initializer?.Value is not Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax creation) continue;
+                var semantic = compilation.GetSemanticModel(creation.SyntaxTree);
+                var idMember = domains.Contains("text-input") ? "serId" : "expId";
+                var assignment = creation.Initializer?.Expressions
+                    .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>()
+                    .FirstOrDefault(x => x.Left.ToString() == idMember);
+                string? id = null;
+                if (assignment != null)
+                {
+                    var constant = semantic.GetConstantValue(assignment.Right, bindCancellation);
+                    if (constant.HasValue) id = constant.Value as string;
+                }
+                else if (semantic.GetOperation(creation, bindCancellation) is Microsoft.CodeAnalysis.Operations.IObjectCreationOperation operation)
+                {
+                    var argument = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0);
+                    if (argument != null && argument.Value.ConstantValue.HasValue) id = argument.Value.ConstantValue.Value as string;
+                }
+                if (id != null) foreach (var domain in domains) ids[domain].Add(id);
+            }
+        }
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var globalNames = model.DslDefinitions.Keys.Where(x => x.ScopeSpan == default)
+            .GroupBy(x => NormalizeKey(x.Name)).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var entity in entities)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            var type = types[entity.Keyword];
+            if (type == null)
+            {
+                Report("SEGDSL346", $"Missing runtime type '{entity.RuntimeType}'.", entity.NameSpan);
+                continue;
+            }
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(entity.Name) || entity.Name.Contains('-'))
+                Report("SEGDSL346", $"Invalid {entity.Keyword} field name '{entity.Name}'.", entity.NameSpan);
+            if (world.GetMembers(Name(entity.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL346", $"Text entity '{entity.Name}' already has a C# declaration.", entity.NameSpan);
+            var key = NormalizeKey(entity.Name);
+            if (!seenNames.Add(key) || (globalNames.TryGetValue(key, out var count) && count > 1))
+                Report("SEGDSL346", $"Duplicate or normalized-colliding text entity declaration '{entity.Name}'.", entity.NameSpan);
+            AddGlobal(entity.Name, type, entity.NameSpan, TextEntityKind(entity.Keyword));
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in entity.Properties)
+            {
+                if (!properties.Add(property.Name))
+                    Report("SEGDSL346", $"Duplicate text entity property '{property.Name}'.", property.Span);
+                if (!DslTextEntitySemantics.IsSupported(entity.Keyword, property.Name))
+                {
+                    Report("SEGDSL346", $"Unknown or unsupported text entity property '{property.Name}'.", property.Span);
+                    continue;
+                }
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal))
+                {
+                    Report("SEGDSL346", $"Text entity property '{property.Name}' requires a constant string.", property.Value.Span);
+                    continue;
+                }
+                if (property.Name != "serId") continue;
+                var id = DslLiteralSemantics.Decode(literal);
+                if (string.IsNullOrWhiteSpace(id))
+                    Report("SEGDSL346", "serId must be a non-empty, non-translatable string.", literal.Span);
+                else
+                    foreach (var domain in Domains(type))
+                        if (!ids[domain].Add(id))
+                            Report("SEGDSL346", $"Duplicate {domain} serId '{id}'.", literal.Span);
+            }
+            foreach (var required in DslTextEntitySemantics.RequiredProperties(entity.Keyword))
+                if (!properties.Contains(required))
+                    Report("SEGDSL346", $"Missing required text entity property '{required}'.", entity.NameSpan);
         }
     }
 

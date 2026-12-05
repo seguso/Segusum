@@ -21,6 +21,10 @@ public sealed class DslSourceStringExtractor
                     foreach (var property in entity.Properties)
                         if (DslObjectSemantics.IsTranslatable(property.Name))
                             Add(result, property.Value, relativePath, property.Value.Span.Line);
+                if (declaration is TextEntityDeclaration textEntity)
+                    foreach (var property in textEntity.Properties)
+                        if (DslTextEntitySemantics.IsTranslatable(textEntity.Keyword, property.Name))
+                            Add(result, property.Value, relativePath, property.Value.Span.Line);
                 if (declaration is ObjectiveDeclaration goal)
                     foreach (var property in goal.Properties)
                         if (DslObjectiveSemantics.IsTranslatable(property.Name))

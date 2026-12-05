@@ -131,6 +131,28 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             sb.AppendLine(" };");
             EmitDefaultLine(sb);
         }
+        foreach (var entity in declarations.OfType<TextEntityDeclaration>()
+                     .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start))
+        {
+            EmitLine(sb, entity.Span);
+            sb.Append(" private ").Append(entity.RuntimeType).Append(' ').Append(Name(entity.Name))
+                .Append(" = new ").Append(entity.RuntimeType).Append('(');
+            // Explanation constructors are positional; TextInput has optional
+            // named parameters, whose omission preserves the original defaults.
+            var properties = entity.Keyword == "text-input" ? entity.Properties :
+                DslTextEntitySemantics.Properties(entity.Keyword).Select(name => entity.Properties.Single(p => p.Name == name)).ToArray();
+            var first = true;
+            foreach (var property in properties)
+            {
+                if (!first) sb.Append(", ");
+                first = false;
+                if (entity.Keyword == "text-input") sb.Append(property.Name).Append(": ");
+                sb.Append(Emit(property.Value, binder.Model));
+                if (DslTextEntitySemantics.IsTranslatable(entity.Keyword, property.Name)) sb.Append(".translatable()");
+            }
+            sb.AppendLine(");");
+            EmitDefaultLine(sb);
+        }
         foreach (var visual in declarations.OfType<VisualDeclaration>()
                      .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start))
         {

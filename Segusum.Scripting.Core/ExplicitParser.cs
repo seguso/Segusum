@@ -95,6 +95,9 @@ public static partial class DslParser
                     case "character": result.Add(ParseObject(span, true)); break;
                     case "aspect": result.Add(ParseVisual(span, false)); break;
                     case "alternate-position": result.Add(ParseVisual(span, true)); break;
+                    case "explanation":
+                    case "explanation-with-cont":
+                    case "text-input": result.Add(ParseTextEntity(span, keyword)); break;
                     case "objective": result.Add(profile.Measure("ParseDeclaration.objective", () => ParseObjective(span))); break;
                     case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
@@ -168,6 +171,20 @@ public static partial class DslParser
             }
             Need("end");
             return new VisualDeclaration(name.Text, isAlternatePosition, properties, span) { NameSpan = name.Span };
+        }
+        private TextEntityDeclaration ParseTextEntity(SourceSpan span, string keyword)
+        {
+            var name = WordToken();
+            Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<TextEntityPropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken(); Need("=");
+                properties.Add(new TextEntityPropertyDeclaration(property.Text, RootExpression(), property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new TextEntityDeclaration(name.Text, keyword, properties, span) { NameSpan = name.Span };
         }
         private ObjectiveDeclaration ParseObjective(SourceSpan span)
         {
