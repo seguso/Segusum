@@ -42,6 +42,7 @@ public static class ObjectDeclarationMigration
         var names = new HashSet<string>(StringComparer.Ordinal);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var entities = new List<Entity>();
+        var movedComments = new List<string>();
         foreach (var field in world.Members.OfType<FieldDeclarationSyntax>())
         {
             var type = field.Declaration.Type.ToString();
@@ -127,7 +128,11 @@ public static class ObjectDeclarationMigration
             var removal = TextSpan.FromBounds(start, field.FullSpan.End);
             foreach (var trivia in field.DescendantTrivia(descendIntoTrivia: false).Where(t => removal.Contains(t.Span)))
             {
-                if (IsComment(trivia)) events.Add(new(trivia.SpanStart, trivia.ToFullString(), 0));
+                if (IsComment(trivia))
+                {
+                    movedComments.Add(trivia.ToFullString());
+                    events.Add(new(trivia.SpanStart, trivia.ToFullString(), 0));
+                }
                 else if (trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia))
                     return Fail("Documentation comments require explicit migration support.", trivia.SpanStart);
             }
@@ -154,6 +159,15 @@ public static class ObjectDeclarationMigration
         if (retainedMembers.Length != residualWorld.Members.Count ||
             retainedMembers.Where((m, i) => !SyntaxFactory.AreEquivalent(m, residualWorld.Members[i])).Any())
             return Fail("Residual C# member equivalence failed.");
+        // Every original ordinary comment must occur exactly once in the
+        // residual source or in a moved declaration, including disabled code.
+        // Compare comment text rather than line positions (formatting changes).
+        var beforeComments = root.DescendantTrivia(descendIntoTrivia: false).Where(IsComment)
+            .Select(t => t.ToFullString()).OrderBy(x => x, StringComparer.Ordinal);
+        var afterComments = residualTree.GetRoot().DescendantTrivia(descendIntoTrivia: false).Where(IsComment)
+            .Select(t => t.ToFullString()).Concat(movedComments).OrderBy(x => x, StringComparer.Ordinal);
+        if (!beforeComments.SequenceEqual(afterComments, StringComparer.Ordinal))
+            return Fail("Comment ownership audit failed.");
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         bool AddFile(string name, Entity[] selected)
         {

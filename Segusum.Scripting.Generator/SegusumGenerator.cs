@@ -113,7 +113,8 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             sb.AppendLine(" };");
             EmitDefaultLine(sb);
         }
-        foreach (var entity in declarations.OfType<ObjectDeclaration>())
+        foreach (var entity in declarations.OfType<ObjectDeclaration>()
+                     .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start))
         {
             EmitLine(sb, entity.Span);
             sb.Append(" private ").Append(entity.RuntimeType).Append(' ').Append(Name(entity.Name))

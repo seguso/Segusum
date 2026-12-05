@@ -564,6 +564,39 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public void ObjectDeclarations_MixedLanguageReferencesAndRename()
+    {
+        const string source = """
+            world game
+            character sampleActor:
+                name = "Sample actor"
+                loId = "stable-actor"
+                isMale = false
+            end
+            def sample ret Character:
+                ret sampleActor
+            end
+            """;
+        var result = Run(source, "public Character FromCSharp() => sampleActor;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", source) });
+        var definition = workspace.GetDefinition("test.seg", 2, 13);
+        Assert.NotNull(definition);
+        Assert.Equal("character", definition!.DslSymbol!.Kind);
+        var references = workspace.FindReferences("test.seg", 2, 13);
+        Assert.Contains(references, r => r.Location.Language == "CSharp");
+        Assert.Contains(references, r => r.Location.Language == "Segusum");
+        var rename = workspace.RenameSymbol("test.seg", 2, 13, "renamedActor");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+        Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == 4);
+    }
+
+    [Fact]
     public void ObjectDeclarations_SelectiveMigrationPreservesOtherFieldsAndComments()
     {
         const string input = """
