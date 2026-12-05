@@ -175,16 +175,20 @@ Local graphics reload diagnostic: trace MapPathCrossHost calls during ParseCoord
 
 Room graphics authoring root: an opted-in host calls Utils.ConfigureRoomGraphicsWebRoot once before creating worlds, with its actual physical web root. ParseCoordFile and graphics reload validation/diagnostics use MapRoomGraphicsPath: the configured root is authoritative even for missing assets, with no build-directory fallback. Hosts without explicit configuration retain the historical MapPathCrossHost behavior. Litgir Development selects its source wwwroot and configures the engine accordingly; Production remains unchanged. Added path resolver regression tests; local build/runtime pending.
 
-## Static room declarations — feature/seg-room-declarations (tranche 13A)
+## Static room declarations — tranche 13A
 
-Engine support adds `room` declarations, generator registration, semantic
+Engine support adds `room` declarations, reflection registration, semantic
 definition/references/rename across C# and SEG, and AST-based translator
-extraction. The generic `migrate-rooms` CLI builds and its room-focused test
-filter passes (20/20). During validation, two compile defects were fixed in
-the CLI/migrator. The full solution run is currently blocked by unrelated
-Admin and existing generator/transpiler test failures; see the task report.
-Litgir worktree validation is in progress; do not treat the consumer switch
-as complete until package provenance, build, save/load and smoke checks pass.
-No private game corpus belongs in Segusum. Future room aspects preserve the
-original ordered branches and explicit fallback; never globally reset every
-character.
+extraction. The generic `migrate-rooms` CLI now builds; the room-focused
+generator/tooling tests pass (20/20). Validation found and fixed compile
+defects in both the CLI and migrator. Litgir's temporary worktree now builds
+against a DEV package from this branch. Its 113 declarations match the room
+catalog IDs and source order; the real translator extractor reports exact
+string-set parity for the room file and full runtime, with catalog files
+unchanged. No private game corpus belongs in Segusum.
+
+The full Segusum solution test run is not green: Admin test compilation has
+PresentationMode/bool mismatches, and existing generator/transpiler tests
+fail outside room coverage. Do not treat those failures as room regressions
+without further evidence. Future room aspects preserve the original ordered
+branches and explicit fallback; never globally reset every character.
