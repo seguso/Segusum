@@ -277,3 +277,7 @@ The approved `explanation`, `explanation-with-cont` and `text-input` declaration
 ## Tranche 15A — object dynamic-name blocks
 
 Nested object/character dynamic-name uses the original boolean withArticle/isForDialog context and null fallback; generated override retains its C# signature and reference identity. Literal return texts are implicitly translated. The generic migrate-object-names preview verifies every branch body against the C# source and preserves existing declarations and comments. Shared dispatch body replicated for each unique target with comments once; detached comments stay in residual C#. Tests use synthetic fixtures only. Consumer must validate locally.
+
+## Tranche 15B — explanation visibility
+
+Approved visible-when on explanation and exclude-exp on text-input; default true. Strict selective migration of explanationIsVisible and explanationIsVisibleForTextInput preserves unrelated C# (including dormant feature overrides), text metadata and comments. Public tests use synthetic examples only. Consumer applies locally after targeted tests and translation audit.

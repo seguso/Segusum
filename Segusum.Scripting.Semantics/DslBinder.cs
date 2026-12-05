@@ -795,8 +795,9 @@ public sealed class DslBinder
             var actual = BindExpression(target, new(), null, explanation);
             if (explanation == null || actual == null || !Compatible(actual, explanation) ||
                 !model.Values.TryGetValue(target, out var bound) ||
-                bound.Kind is not (BoundSymbolKind.Explanation or BoundSymbolKind.CSharpField))
-                Report("SEGDSL348", "exclude-exp requires a reference to an Explanation field.", target.Span);
+                (bound.Kind != BoundSymbolKind.Explanation &&
+                    !(bound.Kind == BoundSymbolKind.CSharpField && bound.Symbol is IFieldSymbol { IsStatic: false })))
+                Report("SEGDSL348", "exclude-exp requires a reference to an Explanation instance field.", target.Span);
             if (!excluded.Add(NormalizeKey(target.Name)))
                 Report("SEGDSL348", "Duplicate exclude-exp reference.", target.Span);
         }

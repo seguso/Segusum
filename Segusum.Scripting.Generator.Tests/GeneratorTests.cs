@@ -974,6 +974,180 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string ExplanationVisibilityFixture = """
+        world game
+        explanation sampleReason:
+            serId = "reason-id"
+            text = "Reason"
+            visible-when (ready and (not blocked))
+        end
+        explanation secondReason:
+            serId = "second-id"
+            text = "Second"
+        end
+        text-input sampleQuestion:
+            serId = "question-id"
+            shortTitle = "Question"
+            longIntro = "Prompt"
+            exclude-exp sampleReason
+            exclude-exp secondReason
+        end
+        """;
+
+    [Fact]
+    public void ExplanationVisibility_GeneratesIndependentOverridesAndTrueFallbacks()
+    {
+        var result = Run(ExplanationVisibilityFixture, "private bool ready; private bool blocked;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var code = Generated(result);
+        Assert.Contains("explanationIsVisible(Explanation ex)", code);
+        Assert.Contains("object.ReferenceEquals(ex, this.sampleReason)", code);
+        Assert.Contains("ready &&", code);
+        Assert.Contains("!blocked", code);
+        Assert.DoesNotContain("object.ReferenceEquals(ex, this.secondReason)", code);
+        Assert.Contains("explanationIsVisibleForTextInput(TextInput ti, Explanation e)", code);
+        Assert.Contains("!object.ReferenceEquals(e, this.sampleReason) && !object.ReferenceEquals(e, this.secondReason)", code);
+        var root = CSharpSyntaxTree.ParseText(code).GetRoot();
+        foreach (var name in new[] { "explanationIsVisible", "explanationIsVisibleForTextInput" })
+        {
+            var method = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>(),
+                m => m.Identifier.ValueText == name);
+            Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("return true;"), method.Body!.Statements.Last()));
+        }
+        var onlyVisible = Run(ExplanationVisibilityFixture.Replace("exclude-exp sampleReason", "").Replace("exclude-exp secondReason", ""),
+            "private bool ready; private bool blocked; public override bool explanationIsVisibleForTextInput(TextInput ti, Explanation e) => false;");
+        Assert.Empty(onlyVisible.Diagnostics);
+        AssertGeneratedCompilationSucceeds(onlyVisible);
+    }
+
+    [Fact]
+    public void ExplanationVisibility_RejectsInvalidRulesAndOverrides()
+    {
+        foreach (var (source, expected) in new[]
+        {
+            (ExplanationVisibilityFixture.Replace("visible-when (ready and (not blocked))", "visible-when 123"), "visible-when must return bool"),
+            (ExplanationVisibilityFixture.Replace("visible-when (ready and (not blocked))", "visible-when ready\n    visible-when blocked"), "Duplicate visible-when"),
+            (ExplanationVisibilityFixture.Replace("exclude-exp secondReason", "exclude-exp sampleReason"), "Duplicate exclude-exp"),
+            (ExplanationVisibilityFixture.Replace("exclude-exp secondReason", "exclude-exp sampleQuestion"), "exclude-exp requires a reference to an Explanation"),
+            (ExplanationVisibilityFixture.Replace("exclude-exp secondReason", "exclude-exp missingReason"), "Unknown identifier"),
+            (ExplanationVisibilityFixture.Replace("exclude-exp secondReason", "visible-when ready"), "visible-when is only supported on explanation"),
+            (ExplanationVisibilityFixture.Replace("visible-when (ready and (not blocked))", "exclude-exp secondReason"), "exclude-exp is only supported on text-input")
+        })
+        {
+            Assert.NotEqual(ExplanationVisibilityFixture, source);
+            var diagnostics = Run(source, "private bool ready; private bool blocked;").Diagnostics;
+            Assert.True(diagnostics.Any(d => d.GetMessage().Contains(expected, StringComparison.Ordinal)),
+                $"Expected {expected}; actual: {string.Join(" | ", diagnostics.Select(d => d.GetMessage()))}");
+        }
+        Assert.Contains(Run(ExplanationVisibilityFixture, "private bool ready; private bool blocked; public override bool explanationIsVisible(Explanation ex) => true;").Diagnostics,
+            d => d.GetMessage().Contains("explanationIsVisible already has a C# override"));
+        Assert.Contains(Run(ExplanationVisibilityFixture, "private bool ready; private bool blocked; public override bool explanationIsVisibleForTextInput(TextInput ti, Explanation e) => true;").Diagnostics,
+            d => d.GetMessage().Contains("explanationIsVisibleForTextInput already has a C# override"));
+    }
+
+    [Fact]
+    public void ExplanationVisibility_MigratesSharedConditionsAndPreservesResidual()
+    {
+        const string input = """
+            world game
+            explanation sampleReason:
+                serId = "reason-id"
+                text = "Reason"
+            end
+            explanation secondReason:
+                serId = "second-id"
+                text = "Second"
+            end
+            explanation untouchedReason:
+                serId = "untouched-id"
+                text = "Untouched"
+            end
+            text-input sampleQuestion:
+                serId = "question-id"
+                shortTitle = "Question"
+                longIntro = "Prompt"
+            end
+            """;
+        const string cs = """
+            partial class World
+            {
+                public override bool explanationIsVisible(Explanation ex)
+                {
+                    var sh = new SwitchHelper();
+                    if (sh.equals(ex, sampleReason) || sh.equals(ex, secondReason))
+                    {
+                        // shared gate
+                        return ready && !blocked;
+                    }
+                    else { return true; }
+                }
+
+                public override bool explanationIsVisibleForTextInput(TextInput ti, Explanation e)
+                {
+                    //if (ti == obsoleteQuestion) { return false; }
+                    if (ti == sampleQuestion)
+                    {
+                        // exclusions
+                        return e != sampleReason && e != secondReason;
+                    }
+                    { return true; }
+                }
+
+                // unrelated code
+                public override bool templateIsVisible(Template te) => false;
+                public override bool fillerIsVisible(Filler fi) => true;
+            }
+            """;
+        var sources = new[] { new DslSource("Entities.seg", input) };
+        var migrated = CSharpToSegTranspiler.MigrateExplanationVisibility(new DslSource("Visibility.cs", cs), sources);
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(2, migrated.VisibleCount);
+        Assert.Equal(1, migrated.FilterCount);
+        Assert.Equal(2, migrated.ExclusionCount);
+        var seg = migrated.SegFiles["Entities.seg"];
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(seg, "shared gate").Cast<System.Text.RegularExpressions.Match>());
+        Assert.Contains("// exclusions", seg);
+        Assert.Contains("//if (ti == obsoleteQuestion)", migrated.RemainingCSharp);
+        Assert.Contains("public override bool templateIsVisible(Template te) => false;", migrated.RemainingCSharp);
+        Assert.Contains("public override bool fillerIsVisible(Filler fi) => true;", migrated.RemainingCSharp);
+        Assert.DoesNotContain("public override bool explanationIsVisible", migrated.RemainingCSharp);
+        var parsed = DslParser.Parse(new DslSource("Entities.seg", seg));
+        Assert.Empty(parsed.Diagnostics);
+        var entities = parsed.Document.Declarations.OfType<TextEntityDeclaration>().ToArray();
+        Assert.Equal(4, entities.Length);
+        Assert.NotNull(entities[0].VisibleWhen);
+        Assert.NotNull(entities[1].VisibleWhen);
+        Assert.Null(entities[2].VisibleWhen);
+        Assert.Equal(new[] { "sampleReason", "secondReason" }, entities[3].ExcludedExplanations.Select(x => x.Name));
+        AssertGeneratedCompilationSucceeds(Run(seg, "private bool ready; private bool blocked;"));
+        var again = CSharpToSegTranspiler.MigrateExplanationVisibility(new DslSource("Visibility.cs", cs), sources);
+        Assert.Equal(seg, again.SegFiles["Entities.seg"]);
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+        Assert.False(CSharpToSegTranspiler.MigrateExplanationVisibility(new DslSource("Visibility.cs",
+            cs.Replace("e != secondReason", "e == secondReason")), sources).Succeeded);
+        Assert.False(CSharpToSegTranspiler.MigrateExplanationVisibility(new DslSource("Visibility.cs",
+            cs.Replace("sh.equals(ex, secondReason)", "sh.equals(ex, sampleReason)")), sources).Succeeded);
+    }
+
+    [Fact]
+    public void ExplanationVisibility_ExcludeExpParticipatesInSemanticRename()
+    {
+        var result = Run(ExplanationVisibilityFixture, "private bool ready; private bool blocked;");
+        Assert.Empty(result.Diagnostics);
+        var workspace = new DslSemanticWorkspace(result.Compilation, result.Compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", ExplanationVisibilityFixture) });
+        var lines = ExplanationVisibilityFixture.Split('\n');
+        var line = Array.FindIndex(lines, x => x.Contains("exclude-exp sampleReason", StringComparison.Ordinal)) + 1;
+        var col = lines[line - 1].IndexOf("sampleReason", StringComparison.Ordinal) + 1;
+        var definition = workspace.GetDefinition("test.seg", line, col);
+        Assert.NotNull(definition);
+        Assert.Equal("explanation", definition!.DslSymbol!.Kind);
+        var rename = workspace.RenameSymbol("test.seg", line, col, "renamedReason");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == line);
+    }
+
     private const string ObjectNameFixture = """
         world game
         object sampleItem:

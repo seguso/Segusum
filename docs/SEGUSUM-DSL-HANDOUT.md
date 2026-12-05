@@ -627,3 +627,23 @@ end
 A single optional dynamic-name block is valid on object and character. It returns string or null on every path; the existing boolean context names withArticle and isForDialog are available only in the block. The generator emits the existing dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog) override, using reference identity and null for objects without a block. Literal returned names are implicit translation entries. An authored override cannot coexist with SEG blocks. The migration assumes dispatch targets are distinct stable instance fields, as for room dispatch.
 
 `migrate-object-names NAMES.cs OBJECTS.seg... --output NEW_DIR` accepts a single identity dispatch chain, including SwitchHelper.equals and OR groups of unique targets. It verifies source condition/return equivalence, unchanged SEG metadata and unrelated declarations, and residual C# member and comment equality. A shared branch is expanded to identical bodies; associated comments are emitted once, while detached disabled branches remain in residual C#. The original sources are not modified by the preview. No runtime or presentation mode changes.
+
+## Explanation visibility (15B)
+
+```seg
+explanation exampleReason:
+    serId = "reason-id"
+    text = "Example reason"
+    visible-when (ready and (not blocked))
+end
+text-input exampleQuestion:
+    serId = "question-id"
+    shortTitle = "Question"
+    longIntro = "Prompt"
+    exclude-exp exampleReason
+end
+```
+
+`visible-when` is optional and unique on an explanation; it evaluates a boolean expression at query time. `exclude-exp` may be repeated on a text-input, referencing distinct Explanation instance fields. Each rule is independent; unlisted entities are visible by default. Existing C# overrides can coexist only when the corresponding SEG rule family is absent. The generated overrides keep the existing runtime API. No new translation entries. Template and Filler are outside this migration.
+
+`migrate-explanation-visibility VISIBILITY.cs EXPLANATIONS.seg TEXTINPUTS.seg --output NEW_DIR` strictly accepts an identity dispatch with true fallback and conjunctions of exclusion inequalities. Conditions are checked against the original C# AST; all text metadata, unrelated C# members and comments are preserved. Shared conditions are copied per target, with comments once. Disabled/detached branches stay in the residual C#.
