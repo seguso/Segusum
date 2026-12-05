@@ -11,7 +11,14 @@
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" Version="4.14.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="4.14.0" />
-    <!-- Override the vulnerable transitive MSBuild task dependency (CVE-2025-26646). -->
-    <PackageReference Include="Microsoft.Build.Tasks.Core" Version="17.14.8" />
+    <!-- Keep the MSBuild dependency family aligned at the patched 17.14 release.
+         GHSA-h4j7-5rxr-p4wc and GHSA-w3q9-fxm7-j8fq. -->
+    <PackageReference Include="Microsoft.Build.Tasks.Core" Version="17.14.28" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="17.14.28" />
+    <PackageReference Include="Microsoft.Build.Framework" Version="17.14.28" />
+    <!-- MSBuild brings in vulnerable cryptography 9.0.0 transitively.
+         Use the November 2026 servicing releases, compatible with net8.0. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.23" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="9.0.23" />
   </ItemGroup>
 </Project>
