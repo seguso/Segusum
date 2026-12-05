@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,10 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case RoomDeclaration location:
+                    AddDslIdentity(location.Name, "room", location.NameSpan);
+                    RecordDslReference(location.Name, location.NameSpan, BoundSymbolKind.Room, location.Name, "definition");
+                    break;
                 case StateDeclaration state:
                     AddDslIdentity(state.Name, "state", state.NameSpan);
                     RecordDslReference(state.Name, state.NameSpan, BoundSymbolKind.State, state.Name, "definition");
@@ -230,6 +234,7 @@ public sealed class DslBinder
         foreach (var id in profile.MeasureEnumerable("FindNamedCutscenes", declarations.SelectMany(FindNamedCutscenes))) AddDslIdentity(id.Id, "named-cutscene", id.IdSpan);
         profile.AddPhase("FindNamedCutscenes", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
+        BindRoomDeclarations(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -285,6 +290,76 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
         profile.MeasureAction("CheckDuplicateStartState", () => CheckDuplicateStartState(declarations));
         bindCancellation.ThrowIfCancellationRequested();
+    }
+
+    private void BindRoomDeclarations(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var locations = declarations.OfType<RoomDeclaration>().ToArray();
+        if (locations.Length == 0) return;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        // Existing C# rooms can coexist with SEG rooms during a staged migration.
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>()
+                     .Where(f => !f.IsStatic && SymbolEqualityComparer.Default.Equals(f.Type, room) && !SegusumGeneratedSource.IsGenerated(f)))
+        {
+            foreach (var syntax in field.DeclaringSyntaxReferences)
+            {
+                if (syntax.GetSyntax(bindCancellation) is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable) continue;
+                if (variable.Initializer?.Value is not Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax creation ||
+                    creation.Initializer == null) continue;
+                foreach (var assignment in creation.Initializer.Expressions.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>())
+                {
+                    if (assignment.Left.ToString() != "roomId") continue;
+                    var constant = compilation.GetSemanticModel(assignment.SyntaxTree).GetConstantValue(assignment.Right, bindCancellation);
+                    if (constant.HasValue && constant.Value is string id) ids.Add(id);
+                }
+            }
+        }
+        foreach (var location in locations)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(location.Name) || location.Name.Contains('-'))
+                Report("SEGDSL340", $"Invalid room field name '{location.Name}'.", location.NameSpan);
+            if (world.GetMembers(Name(location.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL340", $"Room '{location.Name}' already has a C# declaration.", location.NameSpan);
+            if (model.DslDefinitions.Keys.Any(x => x.ScopeSpan == default && x.DeclarationSpan != location.NameSpan &&
+                    NormalizeKey(x.Name) == NormalizeKey(location.Name)))
+                Report("SEGDSL340", $"Duplicate or normalized-colliding room declaration '{location.Name}'.", location.NameSpan);
+            AddGlobal(location.Name, room, location.NameSpan, BoundSymbolKind.Room);
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in location.Properties)
+            {
+                if (!properties.Add(property.Name))
+                    Report("SEGDSL340", $"Duplicate room property '{property.Name}'.", property.Span);
+                if (!DslRoomSemantics.IsSupported(property.Name))
+                {
+                    Report("SEGDSL340", $"Unknown or unsupported room property '{property.Name}'.", property.Span);
+                    continue;
+                }
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal, out var translated))
+                {
+                    Report("SEGDSL340", $"Room property '{property.Name}' requires a constant string.", property.Value.Span);
+                    continue;
+                }
+                var member = room?.GetMembers(property.Name).OfType<IFieldSymbol>()
+                    .FirstOrDefault(f => !f.IsStatic && !f.IsReadOnly && f.DeclaredAccessibility == Accessibility.Public &&
+                        f.Type.SpecialType == SpecialType.System_String);
+                if (member == null)
+                    Report("SEGDSL340", $"Room property '{property.Name}' is not a writable string field.", property.Span);
+                else
+                    RecordReference(property.Name, property.Span, BoundSymbolKind.CSharpField, member, null, "name");
+                if (property.Name == "roomId")
+                {
+                    var id = DslLiteralSemantics.Decode(literal);
+                    if (translated || string.IsNullOrWhiteSpace(id))
+                        Report("SEGDSL340", "roomId must be a non-empty, non-translatable string.", literal.Span);
+                    else if (!ids.Add(id))
+                        Report("SEGDSL340", $"Duplicate roomId '{id}'.", literal.Span);
+                }
+            }
+            foreach (var required in new[] { "roomId", "nameForMap", "whatToSayWhenEnteringRoom" })
+                if (!properties.Contains(required))
+                    Report("SEGDSL340", $"Missing required room property '{required}'.", location.NameSpan);
+        }
     }
 
     private static IReadOnlyList<DslStatement> DeclarationBody(DslDeclaration declaration) => declaration switch
