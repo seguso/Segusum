@@ -101,7 +101,8 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             EmitLine(sb, goal.Span);
             sb.Append(" private Objective ").Append(Name(goal.Name)).AppendLine(" = new Objective");
             sb.AppendLine(" {");
-            foreach (var property in goal.Properties)
+            foreach (var property in goal.Properties.Where(p =>
+                goal.CustomExplanations == null || !DslExplanationLinkSemantics.IsDeferredText(p.Name)))
             {
                 DslRoomSemantics.TryGetString(property.Value, out var literal);
                 EmitLine(sb, property.Span);
@@ -120,7 +121,8 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             sb.Append(" private ").Append(entity.RuntimeType).Append(' ').Append(Name(entity.Name))
                 .Append(" = new ").AppendLine(entity.RuntimeType);
             sb.AppendLine(" {");
-            foreach (var property in entity.Properties)
+            foreach (var property in entity.Properties.Where(p =>
+                entity.CustomExplanations == null || !DslExplanationLinkSemantics.IsDeferredText(p.Name)))
             {
                 EmitLine(sb, property.Span);
                 sb.Append("  ").Append(property.Name).Append(" = ").Append(Emit(property.Value, binder.Model));
@@ -194,6 +196,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         EmitRoomValue(sb, declarations, binder.Model, "getRoomCycle", "Cycle", r => r.RoomCycle);
         EmitObjectNames(sb, declarations, binder.Model);
         EmitExplanationVisibility(sb, declarations, binder.Model);
+        EmitExplanationLinks(sb, declarations, binder.Model);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -391,6 +394,127 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             }
             sb.AppendLine("  return true;\n }"); EmitDefaultLine(sb);
         }
+    }
+
+    private static void EmitExplanationLinks(StringBuilder sb, IReadOnlyList<DslDeclaration> declarations, BoundModel model)
+    {
+        var links = declarations.Where(DslExplanationLinkSemantics.HasLinks)
+            .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start).ToArray();
+        if (links.Length == 0) return;
+        string Ref(IdentifierExpression reference) => "this." + Emit(reference, model);
+        string ArrayOf(string type, IEnumerable<IdentifierExpression> members) =>
+            "new " + type + "[] { " + string.Join(", ", members.Select(Ref)) + " }";
+        string Intro(DslExpression? value) => value == null ? "null" : Emit(value, model) + ".translatable()";
+        var groups = links.OfType<ExpGroupDeclaration>().ToArray();
+        var families = links.OfType<ExpFamilyDeclaration>().ToArray();
+        foreach (var group in groups)
+        {
+            EmitLine(sb, group.Span);
+            sb.Append(" private Explanation[] ").Append(Name(group.Name)).AppendLine(" = null;");
+            EmitDefaultLine(sb);
+        }
+        foreach (var family in families)
+        {
+            EmitLine(sb, family.Span);
+            sb.Append(" private LogicObj[] ").Append(Name(family.Name)).AppendLine(" = null;");
+            EmitDefaultLine(sb);
+        }
+        var global = groups.SingleOrDefault(g => g.Global);
+        if (global != null)
+        {
+            EmitLine(sb, global.Span);
+            // Preserve a fresh array on every call, even before configuration.
+            sb.Append(" public override Explanation[] getGlobalExplanations() => ").Append(ArrayOf("Explanation", global.Members)).AppendLine(";");
+            EmitDefaultLine(sb);
+        }
+        EmitLine(sb, links[0].Span);
+        sb.AppendLine(" protected override void configureObjectLinks()\n {");
+        EmitDefaultLine(sb);
+        foreach (var group in groups)
+        {
+            EmitLine(sb, group.Span);
+            sb.Append("  this.").Append(Name(group.Name)).Append(" = ")
+                .Append(group.Global ? "getGlobalExplanations()" : ArrayOf("Explanation", group.Members)).AppendLine(";");
+            if (group.Intro != null)
+                sb.Append("  registerExplanationGroup(this.").Append(Name(group.Name)).Append(", ").Append(Intro(group.Intro)).AppendLine(");");
+            EmitDefaultLine(sb);
+        }
+        foreach (var family in families)
+        {
+            EmitLine(sb, family.Span);
+            sb.Append("  this.").Append(Name(family.Name)).Append(" = ").Append(ArrayOf("LogicObj", family.Members)).AppendLine(";");
+            sb.Append("  registerUseWithExplanationFamily(this.").Append(Name(family.Name)).AppendLine(");");
+            EmitDefaultLine(sb);
+        }
+        foreach (var entity in links.OfType<ObjectDeclaration>())
+            foreach (var context in entity.ExplanationContexts)
+            {
+                EmitLine(sb, context.Span);
+                sb.Append("  registerUseWithExplanationContext(this.").Append(Name(entity.Name)).Append(", () => ")
+                    .Append(Emit(context.Condition!, model)).Append(", ").Append(Ref(context.Group!)).Append(", ")
+                    .Append(Intro(context.Intro)).Append(", ").Append(Ref(context.Family)).AppendLine(");");
+                EmitDefaultLine(sb);
+            }
+        void Exclude(string name, IReadOnlyList<IdentifierExpression> exclusions, bool objective, SourceSpan span)
+        {
+            if (exclusions.Count == 0) return;
+            EmitLine(sb, span);
+            sb.Append(objective ? "  explanationsToExcludeOfObjective.Add(this." : "  explanationsToExcludeOfLo.Add(this.")
+                .Append(Name(name)).Append(objective ? ".serId, new System.Collections.Generic.List<string> { " : ".loId, new System.Collections.Generic.List<string> { ")
+                .Append(string.Join(", ", exclusions.Select(x => Ref(x) + ".expId"))).AppendLine(" });");
+            EmitDefaultLine(sb);
+        }
+        foreach (var entity in links.OfType<ObjectDeclaration>())
+            Exclude(entity.Name, entity.ExcludedExplanations, false, entity.Span);
+        foreach (var goal in links.OfType<ObjectiveDeclaration>())
+            Exclude(goal.Name, goal.ExcludedExplanations, true, goal.Span);
+        foreach (var rule in links.OfType<ExpObjectiveExclusionDeclaration>())
+        {
+            EmitLine(sb, rule.Span);
+            sb.AppendLine("  foreach (var __segObjective in getAllObjectives())\n  {");
+            if (rule.Exceptions.Count != 0)
+                sb.Append("   if (").Append(string.Join(" || ", rule.Exceptions.Select(x => "object.ReferenceEquals(__segObjective, " + Ref(x) + ")"))).AppendLine(") continue;");
+            sb.AppendLine("   if (explanationsToExcludeOfObjective.ContainsKey(__segObjective.serId))");
+            sb.Append("    explanationsToExcludeOfObjective[__segObjective.serId].Add(").Append(Ref(rule.Explanation)).AppendLine(".expId);");
+            sb.AppendLine("   else");
+            sb.Append("    explanationsToExcludeOfObjective.Add(__segObjective.serId, new System.Collections.Generic.List<string> { ").Append(Ref(rule.Explanation)).AppendLine(".expId });");
+            sb.AppendLine("  }"); EmitDefaultLine(sb);
+        }
+        void Custom(string name, IdentifierExpression? group, IEnumerable<(string Name, DslExpression Value, SourceSpan Span)> properties)
+        {
+            if (group == null) return;
+            EmitLine(sb, group.Span);
+            sb.Append("  this.").Append(Name(name)).Append(".CustomExplanations = ").Append(Ref(group)).AppendLine(";");
+            EmitDefaultLine(sb);
+            foreach (var property in properties.Where(x => DslExplanationLinkSemantics.IsDeferredText(x.Name)))
+            {
+                EmitLine(sb, property.Span);
+                sb.Append("  this.").Append(Name(name)).Append('.').Append(property.Name).Append(" = ").Append(Intro(property.Value)).AppendLine(";");
+                EmitDefaultLine(sb);
+            }
+        }
+        foreach (var entity in links.OfType<ObjectDeclaration>())
+            Custom(entity.Name, entity.CustomExplanations, entity.Properties.Select(p => (p.Name, p.Value, p.Span)));
+        foreach (var goal in links.OfType<ObjectiveDeclaration>())
+            Custom(goal.Name, goal.CustomExplanations, goal.Properties.Select(p => (p.Name, p.Value, p.Span)));
+        foreach (var entity in links.OfType<TextEntityDeclaration>())
+        {
+            EmitLine(sb, entity.Span);
+            if (entity.Continuations != null)
+                sb.Append("  this.").Append(Name(entity.Name)).Append(".Continuations = ").Append(Ref(entity.Continuations)).AppendLine(";");
+            if (entity.CorrectExplanation != null)
+                sb.Append("  this.").Append(Name(entity.Name)).Append(".tiCorrectExplanation = ").Append(Ref(entity.CorrectExplanation)).AppendLine(";");
+            EmitDefaultLine(sb);
+        }
+        foreach (var rule in links.OfType<DefaultTextInputExpGroupDeclaration>())
+        {
+            EmitLine(sb, rule.Span);
+            sb.AppendLine("  foreach (var __segTextInput in getAllTextInputs())");
+            sb.AppendLine("   if (__segTextInput.tiCorrectExplanation != null)");
+            sb.Append("    __segTextInput.tiVisibleExplanations = ").Append(Ref(rule.Group)).AppendLine(";");
+            EmitDefaultLine(sb);
+        }
+        sb.AppendLine(" }"); EmitDefaultLine(sb);
     }
 
     private static void EmitHandler(StringBuilder sb, HandlerDeclaration handler, SourceProductionContext sp, BoundModel model)

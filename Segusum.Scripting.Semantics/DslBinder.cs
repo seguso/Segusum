@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character, Aspect, AlternatePosition, Explanation, ExplanationWithCont, TextInput }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character, Aspect, AlternatePosition, Explanation, ExplanationWithCont, TextInput, ExpGroup, ExpFamily }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,14 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case ExpGroupDeclaration group:
+                    AddDslIdentity(group.Name, "exp-group", group.NameSpan);
+                    RecordDslReference(group.Name, group.NameSpan, BoundSymbolKind.ExpGroup, group.Name, "definition");
+                    break;
+                case ExpFamilyDeclaration family:
+                    AddDslIdentity(family.Name, "exp-family", family.NameSpan);
+                    RecordDslReference(family.Name, family.NameSpan, BoundSymbolKind.ExpFamily, family.Name, "definition");
+                    break;
                 case TextEntityDeclaration textEntity:
                     AddDslIdentity(textEntity.Name, textEntity.Keyword, textEntity.NameSpan);
                     RecordDslReference(textEntity.Name, textEntity.NameSpan, TextEntityKind(textEntity.Keyword), textEntity.Name, "definition");
@@ -255,6 +263,7 @@ public sealed class DslBinder
         BindObjectDeclarations(declarations);
         BindVisualDeclarations(declarations);
         BindTextEntityDeclarations(declarations);
+        BindExplanationLinkNames(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -275,6 +284,7 @@ public sealed class DslBinder
         phase = Stopwatch.GetTimestamp();
         foreach (var function in declarations.OfType<FunctionDeclaration>()) { var key = NormalizeKey(function.Name); if (functions.ContainsKey(key)) Report("SEGDSL303", "Duplicate DSL function.", function.Span); else functions[key] = function; }
         profile.AddPhase("functions registration", Stopwatch.GetTimestamp() - phase);
+        BindExplanationLinks(declarations);
         phase = Stopwatch.GetTimestamp();
         foreach (var declaration in declarations)
         {
@@ -774,6 +784,139 @@ public sealed class DslBinder
                 if (!properties.Contains(required))
                     Report("SEGDSL346", $"Missing required text entity property '{required}'.", entity.NameSpan);
         }
+    }
+
+    private void BindExplanationLinkNames(IReadOnlyList<DslDeclaration> declarations)
+    {
+        void Register(string name, SourceSpan span, INamedTypeSymbol? element, BoundSymbolKind kind)
+        {
+            if (element == null)
+            { Report("SEGDSL349", "Missing runtime type for explanation links.", span); return; }
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(name) || name.Contains('-') ||
+                world.GetMembers(Name(name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)) ||
+                model.DslDefinitions.Keys.Any(x => x.ScopeSpan == default && x.DeclarationSpan != span &&
+                    NormalizeKey(x.Name) == NormalizeKey(name)))
+                Report("SEGDSL349", "Invalid, duplicate or colliding explanation link declaration '" + name + "'.", span);
+            AddGlobal(name, compilation.CreateArrayTypeSymbol(element), span, kind);
+        }
+        var groups = declarations.OfType<ExpGroupDeclaration>().ToArray();
+        var families = declarations.OfType<ExpFamilyDeclaration>().ToArray();
+        if (groups.Length != 0)
+        {
+            var explanation = GetTypeByMetadataName("Seg.Explanation");
+            foreach (var group in groups) Register(group.Name, group.NameSpan, explanation, BoundSymbolKind.ExpGroup);
+        }
+        foreach (var family in families) Register(family.Name, family.NameSpan, logicObj, BoundSymbolKind.ExpFamily);
+    }
+
+    private void BindExplanationLinks(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var links = declarations.Where(DslExplanationLinkSemantics.HasLinks).ToArray();
+        if (links.Length == 0) return;
+        var explanation = GetTypeByMetadataName("Seg.Explanation");
+        var boolean = compilation.GetSpecialType(SpecialType.System_Boolean);
+        void Ref(IdentifierExpression reference, ITypeSymbol? expected, string label, params BoundSymbolKind[] allowed)
+        {
+            var actual = BindExpression(reference, new(), null, expected);
+            if (!model.Values.TryGetValue(reference, out var bound) ||
+                expected == null || actual == null || !Compatible(actual, expected) ||
+                !allowed.Contains(bound.Kind) ||
+                (bound.Kind == BoundSymbolKind.CSharpField && bound.Symbol is not IFieldSymbol { IsStatic: false }))
+                Report("SEGDSL349", label + " requires a compatible declared reference.", reference.Span);
+        }
+        void Exp(IdentifierExpression reference) => Ref(reference, explanation, "Explanation link",
+            BoundSymbolKind.Explanation, BoundSymbolKind.ExplanationWithCont, BoundSymbolKind.CSharpField);
+        void Group(IdentifierExpression reference) => Ref(reference,
+            explanation == null ? null : compilation.CreateArrayTypeSymbol(explanation), "exp-group",
+            BoundSymbolKind.ExpGroup);
+        void Family(IdentifierExpression reference) => Ref(reference,
+            logicObj == null ? null : compilation.CreateArrayTypeSymbol(logicObj), "exp-family", BoundSymbolKind.ExpFamily);
+        void Goal(IdentifierExpression reference) => Ref(reference, objective, "Objective exception",
+            BoundSymbolKind.Objective, BoundSymbolKind.CSharpField);
+        void Intro(DslExpression? value)
+        {
+            if (value != null && !DslRoomSemantics.TryGetString(value, out _))
+                Report("SEGDSL349", "Explanation intro requires a constant string.", value.Span);
+        }
+        void Distinct(IReadOnlyList<IdentifierExpression> items, Action<IdentifierExpression> bind, string label)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                bind(item);
+                if (!seen.Add(NormalizeKey(item.Name)))
+                    Report("SEGDSL349", "Duplicate " + label + " reference '" + item.Name + "'.", item.Span);
+            }
+        }
+        foreach (var declaration in links)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            switch (declaration)
+            {
+                case ExpGroupDeclaration group:
+                    if (group.Members.Count == 0) Report("SEGDSL349", "exp-group must not be empty.", group.Span);
+                    Distinct(group.Members, Exp, "exp-group member");
+                    Intro(group.Intro);
+                    break;
+                case ExpFamilyDeclaration family:
+                    if (family.Members.Count == 0) Report("SEGDSL349", "exp-family must not be empty.", family.Span);
+                    Distinct(family.Members, item => Ref(item, logicObj, "exp-family member",
+                        BoundSymbolKind.Object, BoundSymbolKind.Character, BoundSymbolKind.CSharpField), "exp-family member");
+                    break;
+                case ExpObjectiveExclusionDeclaration rule:
+                    Exp(rule.Explanation); Distinct(rule.Exceptions, Goal, "objective exception"); break;
+                case DefaultTextInputExpGroupDeclaration rule:
+                    Group(rule.Group); break;
+                case ObjectDeclaration entity:
+                    if (entity.CustomExplanations != null) Group(entity.CustomExplanations);
+                    Distinct(entity.ExcludedExplanations, Exp, "exclude-exp");
+                    foreach (var context in entity.ExplanationContexts)
+                    {
+                        Family(context.Family);
+                        if (context.Group == null) Report("SEGDSL349", "exp-context requires group.", context.Span);
+                        else Group(context.Group);
+                        if (context.Condition == null) Report("SEGDSL349", "exp-context requires when.", context.Span);
+                        else RequireExpression(context.Condition, BindExpression(context.Condition, new(), null, boolean),
+                            boolean, "exp-context when must return bool.");
+                        Intro(context.Intro);
+                    }
+                    break;
+                case ObjectiveDeclaration goal:
+                    if (goal.CustomExplanations != null) Group(goal.CustomExplanations);
+                    Distinct(goal.ExcludedExplanations, Exp, "exclude-exp");
+                    break;
+                case TextEntityDeclaration entity:
+                    if (entity.Continuations != null)
+                    {
+                        if (entity.Keyword != "explanation-with-cont")
+                            Report("SEGDSL349", "Continuations is only supported on explanation-with-cont.", entity.Continuations.Span);
+                        Group(entity.Continuations);
+                    }
+                    if (entity.CorrectExplanation != null)
+                    {
+                        if (entity.Keyword != "text-input")
+                            Report("SEGDSL349", "tiCorrectExplanation is only supported on text-input.", entity.CorrectExplanation.Span);
+                        Exp(entity.CorrectExplanation);
+                    }
+                    break;
+            }
+        }
+        var globalGroups = links.OfType<ExpGroupDeclaration>().Where(x => x.Global).ToArray();
+        foreach (var duplicate in globalGroups.Skip(1))
+            Report("SEGDSL349", "Only one global exp-group is allowed.", duplicate.Span);
+        foreach (var duplicate in links.OfType<DefaultTextInputExpGroupDeclaration>().Skip(1))
+            Report("SEGDSL349", "Duplicate default-text-input-exp-group.", duplicate.Span);
+        foreach (var duplicate in links.OfType<ExpObjectiveExclusionDeclaration>()
+            .GroupBy(x => NormalizeKey(x.Explanation.Name)).SelectMany(g => g.Skip(1)))
+            Report("SEGDSL349", "Duplicate exclude-exp-from-objectives rule.", duplicate.Span);
+        void Check(string name, SourceSpan span)
+        {
+            if (world.GetMembers(name).OfType<IMethodSymbol>().Any(m =>
+                m.Parameters.Length == 0 && !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL349", name + " already has a C# override.", span);
+        }
+        Check("configureObjectLinks", links[0].Span);
+        if (globalGroups.Length != 0) Check("getGlobalExplanations", globalGroups[0].Span);
     }
 
     private void BindTextEntityVisibility(TextEntityDeclaration entity)
