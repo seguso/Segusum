@@ -146,9 +146,6 @@ namespace Seg
         public Dictionary<string, bool> ofcUseForExactExplanationByObjective { get; set; }
         public Dictionary<string, UseForExplanationDataClient> ofcUseForExplanationsByObjective { get; set; }
 
-        public ManualCoords ofcManualCoords { get; set; }
-
-
         public string ofcCustomInvIcon { get; set; }
 
         public string ofcCustomExplanationsIntro { get; set; }
@@ -328,7 +325,6 @@ namespace Seg
                 };
             }
 
-            ofcManualCoords = null; // lo.ManualCoords;
 
             ofcCompatibleTemplates = lo.wo.deduceHandlers.Where(ha => ha.lo == lo)
                     .Select(ha => new TemplateAndFillers { teId = ha.template.teId, fiIds = ha.fillers.Select(fi => fi.FilId).ToArray() })

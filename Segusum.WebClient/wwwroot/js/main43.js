@@ -1,5 +1,5 @@
 let thisVersion = "54"; // 52 = sushi, tasse , yrface , milan, someone, etc. 54: matt
-const gClientScriptVersion = "99";
+const gClientScriptVersion = "102";
 
 // The page bootstrap is the sole runtime source for generic client UI text.
 // Keep the lookup here with the gameplay runtime so there is no separate
@@ -374,7 +374,6 @@ var gCurScale = 1.0;
 
 //var htBarraInv = 310; // 337 - 377 - oppure 448 deve coincidere col css. ho fatto così perché usando jquery non sottraeva la toolbar di chrome. su mobile penso.
 
-var gLoHoverManualRect = null;
 var gTemplateRadioExplanation;
 var gTemplateImgTarget;
 var gTemplateImgTargetExit;
@@ -1899,48 +1898,6 @@ window.addEventListener("unhandledrejection", event => {
         stack: event.reason && event.reason.stack ? event.reason.stack : null
     }));
 });
-function vediSeMouseOverRect(e) {
-    let posx;
-    if (e != null) {
-        posx = e.clientX - e.currentTarget.offsetLeft;
-    }
-    else {
-        // TODO sbagliato
-        //debugger;
-        posx = gMouseX;
-    }
-    let posy;
-    if (e != null) {
-        posy = e.clientY - e.currentTarget.offsetTop
-    }
-    else {
-        posy = gMouseY;
-    }
-
-    var x = 100.0 * (posx) / $(".divLayersContainer").width();
-    var y = 100.0 * (posy) / $(".divLayersContainer").height();
-
-    //console.log('mouse coords', { x: x, y: y });
-    //debugger;
-    let oggettiInCurRoom = getCurRoom().rfc_objects;
-
-    let loHoverManualRect = null;
-    let oggettiInCurRoomOrd = _.sortBy(oggettiInCurRoom, e => - e.ofcHotspotPriority);
-    for (let lo of oggettiInCurRoomOrd) {
-        if (lo.ofcManualCoords !== null) {
-            if (lo.ofcManualCoords.x0 <= x && x <= lo.ofcManualCoords.x1
-
-                &&
-                lo.ofcManualCoords.y0 <= y && y <= lo.ofcManualCoords.y1) {
-                loHoverManualRect = lo;
-                break;
-            }
-
-            //debugger;
-        }
-    }
-    return loHoverManualRect;
-}
 function calcolaScalEtc() {
     if (noImgMode()) {
         debugger; // non doveva ess chiamato
@@ -2182,7 +2139,6 @@ function onMouseMoveLayersContainer_seeIfMouseOnRect(e) {
             gLoHover = hovered.lo;
             gDatHover = calcolaScalEtc();
             gLayerHover = hovered.la;
-            gLoHoverManualRect = null;
 
             if (!gFrozenMouse) {
                 posizionaDidascaliaOggettoMouse(gDatHover, gLoHover, mouseX, mouseY, true, null);
@@ -2198,13 +2154,6 @@ function onMouseMoveLayersContainer_seeIfMouseOnRect(e) {
 
     if (gLoHover == null) // se lohover non null, prevale l'altro sistema
     {
-        if (e != null) {
-            gLoHoverManualRect = vediSeMouseOverRect(e);
-        }
-        else {
-            // lascio lo stesso glohovermanual
-        }
-
         let dat = calcolaScalEtc();
 
 
@@ -2222,32 +2171,24 @@ function onMouseMoveLayersContainer_seeIfMouseOnRect(e) {
             posx = gLastPositionSentenceX;
             posy = gLastPositionSentenceY;
         }
-        if (gLoHoverManualRect != null) {
-            
-            posizionaDidascaliaOggettoMouse(dat, gLoHoverManualRect, posx, posy, true);
+        //console.log("il mouse non è su niente");
 
-            maybeDisableCursorForLookWhenMouseOverRoomObj(gLoHoverManualRect);
-        }
-        else {
-            //console.log("il mouse non è su niente");
+        // non siamo su un layer, ma adesso dobbiamo comunque scrivere "usa oggetto con ...". quindi passo null come logicobj attuale
 
-            // non siamo su un layer, ma adesso dobbiamo comunque scrivere "usa oggetto con ...". quindi passo null come logicobj attuale
+        posizionaDidascaliaOggettoMouse(dat, null, posx, posy, true);
+        //}
+        //else
+        ////if (gLoHover == null)
+        //{
+        //    // sembra funzionare anche così, anche se sto togliendo la frase ignorando se c'e' un gLoHover dei layer
+        //    gLoHover = null;
+        //    gDatHover = null;
+        //    gLayerHover = null;
 
-            posizionaDidascaliaOggettoMouse(dat, null, posx, posy, true);
-            //}
-            //else
-            ////if (gLoHover == null)
-            //{
-            //    // sembra funzionare anche così, anche se sto togliendo la frase ignorando se c'e' un gLoHover dei layer
-            //    gLoHover = null;
-            //    gDatHover = null;
-            //    gLayerHover = null;
+        //    $(".btnOggettoInRoom").remove();
 
-            //    $(".btnOggettoInRoom").remove();
-
-            //    $(".divLayersContainer").css("cursor", "default");
-            //}
-        }
+        //    $(".divLayersContainer").css("cursor", "default");
+        //}
     }
 }
 
@@ -11724,95 +11665,6 @@ $(function () {
         let dat = calcolaScalEtc();
 
 
-        // ora quelli che non sono layer, le uscite
-
-
-
-
-        let loHoverManualRect = null;
-        let oggettiInCurRoomOrd = _.sortBy(ofcInCurRoom2, e => - e.ofcHotspotPriority);
-
-        //for (let lo of oggettiInCurRoomOrd)
-        //{
-        //        //if (lo.loId == "exitTavernUp") {
-        //        //        debugger;
-        //        //}
-        //        if (lo.ofcManualCoords !== null)
-        //        {
-        //                //if (lo.ofcManualCoords.x0 <= x && x <= lo.ofcManualCoords.x1
-
-        //                //        &&
-        //                //        lo.ofcManualCoords.y0 <= y && y <= lo.ofcManualCoords.y1)
-        //                {
-
-
-        //                        let text = lo.ofc_name;
-
-
-        //                        //debugger;
-        //                        //let newEl = $("<div class='btnOggettoInRoomHotspot '>").text(text);
-
-        //                        let newEl;
-        //                        if (lo.ofcIsExit)
-        //                        {
-        //                                newEl = gTemplateImgTargetExit.clone();
-        //                        }
-        //                        else
-        //                        {
-        //                                newEl = gTemplateImgTarget.clone();
-        //                        }
-
-
-        //                        newEl.appendTo(".divLayersContainer"); // subito, se no non misura
-        //                        let offsx = dat.posOfBg.left;
-        //                        let offsy = dat.posOfBg.top;
-
-        //                        let x0 = $(".divLayersContainer").width() * lo.ofcManualCoords.x0 / 100.0;
-        //                        let x1 = $(".divLayersContainer").width() * lo.ofcManualCoords.x1 / 100.0;
-
-        //                        let y0 = $(".divLayersContainer").height() * lo.ofcManualCoords.y0 / 100.0;
-        //                        let y1 = $(".divLayersContainer").height() * lo.ofcManualCoords.y1 / 100.0;
-
-
-
-
-        //                        let wt = x1 - x0;
-        //                        let ht = y1 - y0;
-
-        //                        let left = x0 + offsx + wt * 0.5 - newEl.width() * 0.5;
-
-        //                        if (left < 0)
-        //                        {
-        //                                left = 0;
-        //                        }
-
-        //                        newEl.css("left", left);
-
-
-
-        //                        //let top = lfc.lfc_y * dat.scal + lfc.lfc_ht * dat.scal - 8;
-        //                        let top = y0 + offsy + ht * 0.5 - newEl.height() * 0.5;
-
-        //                        if (top > $(".divLayersContainer").height() - newEl.height())
-        //                        {
-        //                                top = $(".divLayersContainer").height() - newEl.height();
-        //                        }
-
-        //                        newEl.css("top", top);
-
-
-        //                        newEl.css('opacity', 0);
-
-
-        //                        newEl.animate({ 'opacity': 0.5 }, 400);
-
-
-        //                }
-
-        //                //debugger;
-        //        }
-        //}
-
         // ora i layer
         for (let lfc of g_last_room_desc.grrLayersOfCurRoom.values()) {
 
@@ -12159,27 +12011,8 @@ $(function () {
                 await onLoClickedRoom(primoOggetto.lo);
             }
             else {
-
-                gLoHoverManualRect = vediSeMouseOverRect(e);
-
-                if (gLoHoverManualRect != null) {
-
-                    e.preventDefault();
-                    e.stopPropagation(); // altrimenti parte qualcosa che fa sparire la scritta (ma non deseleziona il verbo)
-
-
-                    let lo = gLoHoverManualRect;
-
-                    let mouseX = e.clientX;
-                    let mouseY = e.clientY;
-                    await onLoClickedRoom(lo, mouseX, mouseY);
-
-                }
-                else {
-                    // clicato nel vuoto room
-
-                    cliccatoNelVuotoDeselezionaTutto();
-                }
+                // clicato nel vuoto room
+                cliccatoNelVuotoDeselezionaTutto();
             }
         }
         else {
