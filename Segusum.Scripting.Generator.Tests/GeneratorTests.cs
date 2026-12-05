@@ -974,6 +974,265 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string ExplanationLinksEntities = """
+        world game
+        explanation sampleA:
+            serId = "a-id"
+            text = "Reason A"
+        end
+        explanation sampleB:
+            serId = "b-id"
+            text = "Reason B"
+        end
+        explanation-with-cont sampleContinuation:
+            serId = "cont-id"
+            text = "Continuation"
+        end
+        object sampleItem:
+            loId = "item-id"
+            name = "Item"
+        end
+        object sampleAction:
+            loId = "action-id"
+            name = "Action"
+        end
+        character sampleActor:
+            loId = "actor-id"
+            name = "Actor"
+        end
+        objective sampleGoal:
+            serId = "goal-id"
+            nameReadable = "Goal"
+        end
+        objective otherGoal:
+            serId = "other-id"
+            nameReadable = "Other goal"
+        end
+        text-input sampleQuestion:
+            serId = "question-id"
+            shortTitle = "Question"
+            longIntro = "Prompt"
+            exclude-exp sampleB
+        end
+        """;
+
+    private const string ExplanationLinksCSharp = """
+        partial class World
+        {
+            public override Explanation[] getGlobalExplanations()
+            {
+                Explanation[] globalGroup = [sampleA, sampleB];
+                return globalGroup;
+            }
+
+            protected override void configureObjectLinks()
+            {
+                Explanation[] globalGroup = getGlobalExplanations();
+                registerExplanationGroup(globalGroup, "Global prompt".translatable());
+                Explanation[] localGroup = [sampleB];
+                registerExplanationGroup(localGroup, "Local prompt".translatable());
+                LogicObj[] actionFamily = [sampleItem, sampleAction];
+                registerUseWithExplanationFamily(actionFamily);
+                registerUseWithExplanationContext(sampleActor, () => ready && !blocked,
+                    localGroup, "Context prompt".translatable(), actionFamily);
+                Explanation[] continuationGroup = [sampleA];
+                // historical link note
+                explanationsToExcludeOfLo.Add(sampleItem.loId, [sampleA.expId]);
+                explanationsToExcludeOfObjective.Add(sampleGoal.serId, [sampleA.expId]);
+                foreach (var ob in getAllObjectives())
+                {
+                    if (ob != otherGoal)
+                    {
+                        if (explanationsToExcludeOfObjective.ContainsKey(ob.serId))
+                        {
+                            explanationsToExcludeOfObjective[ob.serId].Add(sampleB.expId);
+                        }
+                        else
+                        {
+                            explanationsToExcludeOfObjective.Add(ob.serId, [sampleB.expId]);
+                        }
+                    }
+                }
+                sampleItem.CustomExplanations = localGroup;
+                sampleItem.CustomExplanationsIntro = "Item prompt".translatable();
+                sampleItem.CustomExplanationsFailureTemplate = "{1} {2}".translatable();
+                sampleGoal.CustomExplanations = localGroup;
+                sampleContinuation.Continuations = continuationGroup;
+                sampleQuestion.tiCorrectExplanation = sampleA;
+                foreach (var ti in getAllTextInputs())
+                {
+                    if (ti.tiCorrectExplanation != null)
+                    {
+                        {
+                            ti.tiVisibleExplanations = globalGroup;
+                        }
+                    }
+                }
+            }
+
+            // unrelated member
+            int preserved = 1;
+        }
+        """;
+
+    private static ExplanationLinksMigrationOutput MigrateExplanationLinksFixture(string? csharp = null, string? entities = null) =>
+        CSharpToSegTranspiler.MigrateExplanationLinks(new DslSource("Links.cs", csharp ?? ExplanationLinksCSharp),
+            new[] { new DslSource("Entities.seg", entities ?? ExplanationLinksEntities) });
+
+    private static string CombinedExplanationLinksFixture(ExplanationLinksMigrationOutput migration)
+    {
+        Assert.True(migration.Succeeded, string.Join("; ", migration.Diagnostics.Select(d => d.Reason)));
+        return migration.SegFiles["Entities.seg"] + "\n" +
+            string.Join("\n", migration.SegFiles["ExplanationGroups.seg"].Replace("\r\n", "\n").Split('\n').Skip(1));
+    }
+
+    [Fact]
+    public void ExplanationLinks_MigrationPreservesAllKindsAndExistingRules()
+    {
+        var migrated = MigrateExplanationLinksFixture();
+        var combined = CombinedExplanationLinksFixture(migrated);
+        Assert.Equal(3, migrated.Groups);
+        Assert.Equal(1, migrated.Families);
+        Assert.Equal(1, migrated.Contexts);
+        Assert.Equal(2, migrated.CustomGroups);
+        Assert.Equal(1, migrated.ObjectExclusions);
+        Assert.Equal(1, migrated.ObjectiveExclusions);
+        Assert.Equal(1, migrated.Continuations);
+        Assert.Equal(1, migrated.CorrectExplanations);
+        Assert.Equal(1, migrated.GeneralExclusions);
+        Assert.Equal(1, migrated.TextInputDefaults);
+        Assert.Contains("// historical link note", migrated.RemainingCSharp);
+        Assert.Contains("// unrelated member", migrated.RemainingCSharp);
+        Assert.Contains("int preserved = 1;", migrated.RemainingCSharp);
+        Assert.DoesNotContain("override void configureObjectLinks", migrated.RemainingCSharp);
+        Assert.DoesNotContain("override Explanation[] getGlobalExplanations", migrated.RemainingCSharp);
+        var parsed = DslParser.Parse(new DslSource("Combined.seg", combined));
+        Assert.Empty(parsed.Diagnostics);
+        var groups = parsed.Document.Declarations.OfType<ExpGroupDeclaration>().ToArray();
+        Assert.Equal(new[] { "globalGroup", "localGroup", "continuationGroup" }, groups.Select(g => g.Name));
+        Assert.True(groups[0].Global);
+        Assert.Equal(new[] { "sampleA", "sampleB" }, groups[0].Members.Select(x => x.Name));
+        Assert.Null(groups[2].Intro);
+        var textInput = parsed.Document.Declarations.OfType<TextEntityDeclaration>().Single(x => x.Keyword == "text-input");
+        Assert.Equal("sampleA", textInput.CorrectExplanation!.Name);
+        Assert.Equal("sampleB", Assert.Single(textInput.ExcludedExplanations).Name);
+        var general = Assert.Single(parsed.Document.Declarations.OfType<ExpObjectiveExclusionDeclaration>());
+        Assert.Equal("sampleB", general.Explanation.Name);
+        Assert.Equal("otherGoal", Assert.Single(general.Exceptions).Name);
+        var again = MigrateExplanationLinksFixture();
+        Assert.Equal(migrated.SegFiles["Entities.seg"], again.SegFiles["Entities.seg"]);
+        Assert.Equal(migrated.SegFiles["ExplanationGroups.seg"], again.SegFiles["ExplanationGroups.seg"]);
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+
+        Assert.False(MigrateExplanationLinksFixture(ExplanationLinksCSharp.Replace("sampleGoal.serId", "sampleGoal.nameReadable")).Succeeded);
+        Assert.False(MigrateExplanationLinksFixture(ExplanationLinksCSharp.Replace("sampleB.expId]);", "sampleA.expId]);")).Succeeded);
+        Assert.False(MigrateExplanationLinksFixture(ExplanationLinksCSharp.Replace("ti.tiCorrectExplanation != null", "ti.tiCorrectExplanation == null")).Succeeded);
+        Assert.False(MigrateExplanationLinksFixture(ExplanationLinksCSharp.Replace("registerUseWithExplanationFamily(actionFamily);",
+            "registerUseWithExplanationFamily(actionFamily);\n                unknownConfiguration();")).Succeeded);
+    }
+
+    [Fact]
+    public void ExplanationLinks_GenerateOriginalInitializationPhaseAndLiveContext()
+    {
+        var combined = CombinedExplanationLinksFixture(MigrateExplanationLinksFixture());
+        var result = Run(combined, "private bool ready; private bool blocked;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var generated = Generated(result);
+        Assert.Contains("getGlobalExplanations() => new Explanation[] { this.sampleA, this.sampleB };", generated);
+        Assert.Contains("this.globalGroup = getGlobalExplanations();", generated);
+        Assert.Contains("registerExplanationGroup(this.globalGroup, \"Global prompt\".translatable());", generated);
+        Assert.Contains("registerExplanationGroup(this.localGroup, \"Local prompt\".translatable());", generated);
+        Assert.DoesNotContain("registerExplanationGroup(this.continuationGroup", generated);
+        Assert.Contains("registerUseWithExplanationFamily(this.actionFamily);", generated);
+        Assert.Contains("registerUseWithExplanationContext(this.sampleActor, () => ", generated);
+        Assert.Contains("ready &&", generated);
+        Assert.Contains("\"Context prompt\".translatable(), this.actionFamily", generated);
+        Assert.Contains("this.sampleItem.CustomExplanations = this.localGroup;", generated);
+        Assert.Contains("this.sampleGoal.CustomExplanations = this.localGroup;", generated);
+        Assert.Contains("this.sampleItem.CustomExplanationsIntro = \"Item prompt\".translatable();", generated);
+        Assert.Contains("this.sampleContinuation.Continuations = this.continuationGroup;", generated);
+        Assert.Contains("this.sampleQuestion.tiCorrectExplanation = this.sampleA;", generated);
+        Assert.Contains("__segTextInput.tiVisibleExplanations = this.globalGroup;", generated);
+        Assert.Contains("object.ReferenceEquals(__segObjective, this.otherGoal)", generated);
+        var root = CSharpSyntaxTree.ParseText(generated).GetRoot();
+        var method = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>(),
+            m => m.Identifier.ValueText == "configureObjectLinks");
+        var body = method.Body!.ToString();
+        Assert.True(body.IndexOf("explanationsToExcludeOfObjective.Add(this.sampleGoal.serId", StringComparison.Ordinal) <
+            body.IndexOf("foreach (var __segObjective", StringComparison.Ordinal));
+        Assert.True(body.IndexOf("this.sampleQuestion.tiCorrectExplanation", StringComparison.Ordinal) <
+            body.IndexOf("foreach (var __segTextInput", StringComparison.Ordinal));
+        Assert.Contains("explanationIsVisibleForTextInput", generated); // existing exclude-exp semantics
+        var item = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>(),
+            v => v.Identifier.ValueText == "sampleItem");
+        Assert.DoesNotContain("CustomExplanations", item.Initializer!.ToString());
+        var directory = Path.Combine(Path.GetTempPath(), "seg-exp-links-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "Combined.seg"), combined);
+            var strings = new Segusum.Translator.Core.DslSourceStringExtractor().Extract(directory).Select(x => x.Value).ToArray();
+            Assert.Contains("Global prompt", strings);
+            Assert.Contains("Local prompt", strings);
+            Assert.Contains("Context prompt", strings);
+            Assert.Contains("Item prompt", strings);
+            Assert.Contains("{1} {2}", strings);
+            Assert.DoesNotContain("globalGroup", strings);
+            Assert.DoesNotContain("a-id", strings);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void ExplanationLinks_RejectInvalidReferencesAndConflictingOverrides()
+    {
+        var combined = CombinedExplanationLinksFixture(MigrateExplanationLinksFixture());
+        foreach (var (source, expected) in new[]
+        {
+            (combined.Replace("CustomExplanations = localGroup", "CustomExplanations = actionFamily"), "exp-group requires"),
+            (combined.Replace("exclude-exp sampleA", "exclude-exp sampleItem"), "Explanation link requires"),
+            (combined.Replace("group = localGroup", "group = sampleA"), "exp-group requires"),
+            (combined.Replace("exp-context actionFamily:", "exp-context localGroup:"), "exp-family requires"),
+            (combined.Replace("except otherGoal", "except sampleItem"), "Objective exception requires"),
+            (combined + "\nexp-group duplicateGlobal:\n    global = true\n    sampleA\nend\n", "Only one global exp-group"),
+            (combined + "\ndefault-text-input-exp-group localGroup\n", "Duplicate default-text-input-exp-group")
+        })
+        {
+            Assert.NotEqual(combined, source);
+            var diagnostics = Run(source, "private bool ready; private bool blocked;").Diagnostics;
+            Assert.True(diagnostics.Any(d => d.GetMessage().Contains(expected, StringComparison.Ordinal)),
+                $"Expected {expected}; actual: {string.Join(" | ", diagnostics.Select(d => d.GetMessage()))}");
+        }
+        Assert.Contains(Run(combined, "private bool ready; private bool blocked; protected override void configureObjectLinks() {}").Diagnostics,
+            d => d.GetMessage().Contains("configureObjectLinks already has a C# override"));
+        Assert.Contains(Run(combined, "private bool ready; private bool blocked; public override Explanation[] getGlobalExplanations() => null!;").Diagnostics,
+            d => d.GetMessage().Contains("getGlobalExplanations already has a C# override"));
+    }
+
+    [Fact]
+    public void ExplanationLinks_GroupReferencesParticipateInSemanticRename()
+    {
+        var combined = CombinedExplanationLinksFixture(MigrateExplanationLinksFixture());
+        var result = Run(combined, "private bool ready; private bool blocked; public Explanation[] GetGroup() => localGroup;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", combined) });
+        var lines = combined.Split('\n');
+        var line = Array.FindIndex(lines, x => x.Contains("CustomExplanations = localGroup", StringComparison.Ordinal)) + 1;
+        var col = lines[line - 1].IndexOf("localGroup", StringComparison.Ordinal) + 1;
+        var definition = workspace.GetDefinition("test.seg", line, col);
+        Assert.NotNull(definition);
+        Assert.Equal("exp-group", definition!.DslSymbol!.Kind);
+        var rename = workspace.RenameSymbol("test.seg", line, col, "renamedGroup");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == line);
+        Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+    }
+
     private const string ExplanationVisibilityFixture = """
         world game
         explanation sampleReason:

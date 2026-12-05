@@ -647,3 +647,40 @@ end
 `visible-when` is optional and unique on an explanation; it evaluates a boolean expression at query time. `exclude-exp` may be repeated on a text-input, referencing distinct Explanation instance fields. Each rule is independent; unlisted entities are visible by default. Existing C# overrides can coexist only when the corresponding SEG rule family is absent. The generated overrides keep the existing runtime API. No new translation entries. Template and Filler are outside this migration.
 
 `migrate-explanation-visibility VISIBILITY.cs EXPLANATIONS.seg TEXTINPUTS.seg --output NEW_DIR` strictly accepts an identity dispatch with true fallback and conjunctions of exclusion inequalities. Conditions are checked against the original C# AST; all text metadata, unrelated C# members and comments are preserved. Shared conditions are copied per target, with comments once. Disabled/detached branches stay in the residual C#.
+
+## Explanation groups and links (15C)
+
+```seg
+exp-group exampleGroup:
+    global = true
+    intro = "What happens next?"
+    exampleReason
+    anotherReason
+end
+exp-family exampleFamily:
+    exampleAction
+    anotherAction
+end
+exclude-exp-from-objectives exampleReason:
+    except exampleGoal
+end
+default-text-input-exp-group exampleGroup
+```
+
+An exp-group preserves its member order. An intro registers the group with the existing engine; omitting it leaves a reusable array without group registration. At most one group is global; its getter returns a fresh array on every call. exp-family registers its object members. Object and objective declarations may contain CustomExplanations = GROUP and repeated exclude-exp REASON entries. Existing CustomExplanationsIntro and CustomExplanationsFailureTemplate strings retain their translation semantics and, with a custom group, are assigned in the link configuration phase. explanation-with-cont supports Continuations = GROUP, and text-input supports tiCorrectExplanation = REASON. The default-text-input-exp-group rule applies only to text inputs having a non-null correct explanation, after individual assignments. General objective exclusions are applied after specific ones, to all current objectives except the listed references.
+
+```seg
+character exampleActor:
+    loId = "actor"
+    name = "Actor"
+    exp-context exampleFamily:
+        when (ready and (not blocked))
+        group = exampleGroup
+        intro = "Optional context prompt"
+    end
+end
+```
+
+Context conditions are evaluated dynamically via the existing callback, not at initialization. The optional intro is translated; omission passes null. All links use the existing configureObjectLinks override after entity construction. The generated group/family arrays are not serialized state. An authored configureObjectLinks cannot coexist with SEG link rules; the global getter is only generated when a global group is declared.
+
+`migrate-exp-links LINKS.cs ENTITIES.seg... --output NEW_DIR` strictly accepts the supported C# configuration patterns, generates ExplanationGroups.seg and inserts links into the original entity declarations. Checks ordered group membership, conditions, references, original metadata and residual C# member/comment equality. Historical comments in the two removed methods are retained in the residual C# file. Preview only; the consumer performs transactional apply and build validation.

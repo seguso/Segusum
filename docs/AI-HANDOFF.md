@@ -281,3 +281,7 @@ Nested object/character dynamic-name uses the original boolean withArticle/isFor
 ## Tranche 15B — explanation visibility
 
 Approved visible-when on explanation and exclude-exp on text-input; default true. Strict selective migration of explanationIsVisible and explanationIsVisibleForTextInput preserves unrelated C# (including dormant feature overrides), text metadata and comments. Public tests use synthetic examples only. Consumer applies locally after targeted tests and translation audit.
+
+## Tranche 15C — explanation links
+
+Approved exp-group, exp-family, exp-context, exclude-exp-from-objectives and default-text-input-exp-group, expanded exclude-exp to object/objective, and typed link properties. The generator keeps getGlobalExplanations fresh-array semantics and configures links in the existing phase, before action handlers and game restrictions; explicit exclusions precede general ones, and correct explanations precede text-input defaults. Dynamic context callbacks retain query-time evaluation. Generic migration validates source patterns and SEG round-trips and retains historical comments in residual C#. Public fixtures are entirely synthetic. Consumer validation is required.
