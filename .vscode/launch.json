@@ -58,6 +58,20 @@
             "cwd": "${workspaceFolder}/Segusum.VSCode"
         },
         {
+            "name": "DSL: Package new VSIX (no rebuild)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run package:dev",
+            "cwd": "${workspaceFolder}/Segusum.VSCode"
+        },
+        {
+            "name": "DSL: Install latest VSIX (no rebuild)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run install:latest",
+            "cwd": "${workspaceFolder}/Segusum.VSCode"
+        },
+        {
             "name": "DSL: LSP smoke test Litgir (tranche 3)",
             "type": "node-terminal",
             "request": "launch",
