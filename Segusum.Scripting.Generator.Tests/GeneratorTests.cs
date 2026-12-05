@@ -40,14 +40,25 @@ public sealed class GeneratorTests
         var result = Run(source, "private bool ready; private int count;");
         Assert.Empty(result.Diagnostics);
         AssertGeneratedCompilationSucceeds(result);
-        var generated = Generated(result);
-        Assert.Contains("if (__segRoomTarget == this.northRoom && (ready))", generated);
-        Assert.Contains("else", generated);
-        Assert.Contains("count = 1;", generated);
-        Assert.Contains("count = 2;", generated);
-        Assert.Contains("public override void beforeExecuteDialogSetAspects()", generated);
-        Assert.Contains("count = 3;", generated);
-        Assert.DoesNotContain("this.southRoom", generated);
+        var methods = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot()
+            .DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().ToArray();
+        var roomMethod = Assert.Single(methods, m => m.Identifier.ValueText == "beforeRoomChangeManualAndAutoSetRoomAspects");
+        var dialogMethod = Assert.Single(methods, m => m.Identifier.ValueText == "beforeExecuteDialogSetAspects");
+        var dispatch = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax>(Assert.Single(roomMethod.Body!.Statements));
+        Assert.True(SyntaxFactory.AreEquivalent(
+            SyntaxFactory.ParseExpression("__segRoomTarget == this.northRoom && (ready)"), dispatch.Condition));
+        var matched = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>(dispatch.Statement);
+        var fallback = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>(dispatch.Else!.Statement);
+        AssertAssignment(matched, 1);
+        AssertAssignment(fallback, 2);
+        AssertAssignment(dialogMethod.Body!, 3);
+
+        static void AssertAssignment(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body, int expected)
+        {
+            var statement = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax>(Assert.Single(body.Statements));
+            Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseExpression("count = " + expected), statement.Expression),
+                "Unexpected assignment: " + statement.Expression);
+        }
     }
 
     [Fact]
