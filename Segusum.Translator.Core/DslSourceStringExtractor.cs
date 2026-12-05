@@ -18,10 +18,15 @@ public sealed class DslSourceStringExtractor
             foreach (var declaration in document.Declarations)
             {
                 if (declaration is RoomDeclaration room)
+                {
                     foreach (var property in room.Properties)
                         if (DslRoomSemantics.IsTranslatable(property.Name) &&
                             DslRoomSemantics.TryGetString(property.Value, out var literal))
                             Add(result, literal, relativePath, literal.Span.Line);
+                    if (room.Aspects != null) Walk(room.Aspects.Body, result, relativePath);
+                }
+                if (declaration is DefaultRoomAspectsDeclaration fallback) Walk(fallback.Body, result, relativePath);
+                if (declaration is BeforeDialogAspectsDeclaration dialog) Walk(dialog.Body, result, relativePath);
                 if (declaration is FunctionDeclaration function) Walk(function.Body, result, relativePath);
                 if (declaration is HandlerDeclaration handler)
                 {

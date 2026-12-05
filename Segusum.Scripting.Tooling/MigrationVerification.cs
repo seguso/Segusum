@@ -197,6 +197,15 @@ public static class MigrationVerifier
         return new(csharp, dsl, checks);
     }
 
+    internal static VerificationCheck CompareAspectBody(IEnumerable<StatementSyntax> source, IReadOnlyList<DslStatement> target)
+    {
+        var effects = new List<string>();
+        CollectCSharpHandlerEffects(source, effects);
+        return SequenceCheck("aspects body", effects, ExtractDslHandlerEffects(target));
+    }
+    internal static bool CompareAspectCondition(ExpressionSyntax source, DslExpression target)
+        => CanonicalCSharpExpression(source.ToString()) == CanonicalDslExpression(target);
+
     public static VerificationCheck CompareHelperMethod(MethodDeclarationSyntax method, DslSource dslSource)
     {
         var parsed = DslParser.Parse(dslSource);

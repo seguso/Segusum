@@ -39,7 +39,7 @@ public sealed record WorldStateMigrationOutput(string SegText, string RemainingC
 }
 
 /// <summary>Deterministic Roslyn-based first-pass C# to SEG emitter.</summary>
-public static class CSharpToSegTranspiler
+public static partial class CSharpToSegTranspiler
 {
     private sealed record NamedCutsceneContextValue(
         bool HasCSharpDeclaration,

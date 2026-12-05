@@ -89,6 +89,8 @@ public static partial class DslParser
                 var span = Current.Span; var keyword = Word();
                 switch (keyword)
                 {
+                    case "default-room-aspects": result.Add(new DefaultRoomAspectsDeclaration(ParseBody(true), span)); break;
+                    case "before-dialog-aspects": result.Add(new BeforeDialogAspectsDeclaration(ParseBody(true), span)); break;
                     case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
                     case "def": result.Add(profile.Measure("ParseDeclaration.def", () => ParseFunction(span))); break;
@@ -121,16 +123,29 @@ public static partial class DslParser
             var name = WordToken();
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<RoomPropertyDeclaration>();
+            RoomAspectsBlock? aspects = null;
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("aspects"))
+                {
+                    var blockSpan = Take().Span;
+                    if (aspects != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate aspects block in room.", blockSpan));
+                    DslExpression? condition = null;
+                    if (Is("when")) { Take(); condition = ArgumentValue(); }
+                    var body = ParseBody(true);
+                    aspects ??= new RoomAspectsBlock(condition, body, blockSpan);
+                    RequireLineEnd(); SkipTerminators();
+                    continue;
+                }
                 var property = WordToken();
                 Need("=");
                 var value = RootExpression();
                 properties.Add(new RoomPropertyDeclaration(property.Text, value, property.Span));
                 RequireLineEnd(); SkipTerminators();
             }
+            var endSpan = Current.Span;
             Need("end");
-            return new RoomDeclaration(name.Text, properties, span) { NameSpan = name.Span };
+            return new RoomDeclaration(name.Text, properties, span) { NameSpan = name.Span, EndSpan = endSpan, Aspects = aspects };
         }
         private StateDeclaration ParseState(SourceSpan span)
         {

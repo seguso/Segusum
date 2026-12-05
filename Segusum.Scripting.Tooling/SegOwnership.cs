@@ -164,6 +164,9 @@ public static class SegOwnership
             BeforeActionExecutedDeclaration => new[] { "beforeActionExecuted" },
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
+            RoomDeclaration { Aspects: not null } => new[] { "beforeRoomChangeManualAndAutoSetRoomAspects" },
+            DefaultRoomAspectsDeclaration => new[] { "beforeRoomChangeManualAndAutoSetRoomAspects" },
+            BeforeDialogAspectsDeclaration => new[] { "beforeExecuteDialogSetAspects" },
             _ => Array.Empty<string>()
         }).Distinct(StringComparer.Ordinal);
         foreach (var name in specialNames)
@@ -492,7 +495,12 @@ public static class SegOwnership
             case StartGameDeclaration startGame: WalkStatements(startGame.Body, cycles, scenes, refs); break;
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
-            case RoomDeclaration room: Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs); break;
+            case RoomDeclaration room:
+                Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);
+                if (room.Aspects != null) { AddExpression(room.Aspects.Condition, refs); WalkStatements(room.Aspects.Body, cycles, scenes, refs); }
+                break;
+            case DefaultRoomAspectsDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
+            case BeforeDialogAspectsDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
             case StateDeclaration state: Add(refs, state.Name); AddExpression(state.Initializer, refs); break;
         }
     }

@@ -114,6 +114,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var before in declarations.OfType<BeforeActionExecutedDeclaration>().Take(1)) EmitBeforeActionExecuted(sb, before, binder.Model);
         foreach (var start in declarations.OfType<StartGameDeclaration>().Take(1)) EmitStartGame(sb, start, binder.Model);
         foreach (var start in declarations.OfType<StartStateDeclaration>().Take(1)) EmitStartState(sb, start, binder.Model);
+        EmitRoomAspects(sb, declarations, binder.Model);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -177,6 +178,48 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var statement in declaration.Body) EmitStatement(sb, statement, "  ", null, model);
         sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
     }
+    private static void EmitRoomAspects(StringBuilder sb, IReadOnlyList<DslDeclaration> declarations, BoundModel model)
+    {
+        var rooms = declarations.OfType<RoomDeclaration>().Where(r => r.Aspects != null).ToArray();
+        var fallback = declarations.OfType<DefaultRoomAspectsDeclaration>().FirstOrDefault();
+        var dialog = declarations.OfType<BeforeDialogAspectsDeclaration>().FirstOrDefault();
+        if (rooms.Length != 0 || fallback != null)
+        {
+            EmitLine(sb, rooms.FirstOrDefault()?.Aspects?.Span ?? fallback!.Span);
+            sb.AppendLine(" public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room __segRoomTarget)");
+            sb.AppendLine(" {"); EmitDefaultLine(sb);
+            // Room declarations create distinct instances. Test the identity
+            // before evaluating any optional guard. A false guard falls through.
+            for (var index = 0; index < rooms.Length; index++)
+            {
+                var location = rooms[index]; var aspects = location.Aspects!;
+                EmitLine(sb, aspects.Span);
+                sb.Append(index == 0 ? "  if (" : "  else if (").Append("__segRoomTarget == this.").Append(Name(location.Name));
+                if (aspects.Condition != null) sb.Append(" && (").Append(Emit(aspects.Condition, model)).Append(')');
+                sb.AppendLine(")\n  {"); EmitDefaultLine(sb);
+                foreach (var statement in aspects.Body) EmitStatement(sb, statement, "   ", null, model);
+                sb.AppendLine("  }"); EmitDefaultLine(sb);
+            }
+            if (fallback != null)
+            {
+                EmitLine(sb, fallback.Span);
+                if (rooms.Length != 0) sb.AppendLine("  else");
+                sb.AppendLine("  {"); EmitDefaultLine(sb);
+                foreach (var statement in fallback.Body) EmitStatement(sb, statement, "   ", null, model);
+                sb.AppendLine("  }");
+            }
+            sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
+        }
+        if (dialog != null)
+        {
+            EmitLine(sb, dialog.Span);
+            sb.AppendLine(" public override void beforeExecuteDialogSetAspects()");
+            sb.AppendLine(" {"); EmitDefaultLine(sb);
+            foreach (var statement in dialog.Body) EmitStatement(sb, statement, "  ", null, model);
+            sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
+        }
+    }
+
     private static void EmitHandler(StringBuilder sb, HandlerDeclaration handler, SourceProductionContext sp, BoundModel model)
     {
         EmitLine(sb, handler.Span);
@@ -376,6 +419,9 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNested(b.Body),
         StartGameDeclaration s => FindNested(s.Body),
         StartStateDeclaration s => FindNested(s.Body),
+        RoomDeclaration { Aspects: { } a } => FindNested(a.Body),
+        DefaultRoomAspectsDeclaration a => FindNested(a.Body),
+        BeforeDialogAspectsDeclaration a => FindNested(a.Body),
         _ => Enumerable.Empty<CycleElementDeclaration>()
     };
     private static IEnumerable<CycleElementDeclaration> FindNested(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch
@@ -395,6 +441,9 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNamedCutscenes(b.Body),
         StartGameDeclaration s => FindNamedCutscenes(s.Body),
         StartStateDeclaration s => FindNamedCutscenes(s.Body),
+        RoomDeclaration { Aspects: { } a } => FindNamedCutscenes(a.Body),
+        DefaultRoomAspectsDeclaration a => FindNamedCutscenes(a.Body),
+        BeforeDialogAspectsDeclaration a => FindNamedCutscenes(a.Body),
         _ => Enumerable.Empty<NamedCutsceneStatement>()
     };
     private static IEnumerable<NamedCutsceneStatement> FindNamedCutscenes(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch
