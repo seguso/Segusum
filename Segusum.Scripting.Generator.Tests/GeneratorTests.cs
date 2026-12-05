@@ -288,6 +288,89 @@ public sealed class GeneratorTests
         Assert.Equal(migrated.SegFiles, CSharpToSegTranspiler.MigrateRoomBehaviors(rooms, handlers, names, cycles).SegFiles);
     }
 
+    [Fact]
+    public void InvariantConditions_GenerateExistingOverrideAndRejectCollisions()
+    {
+        const string input = """
+            world game
+            invariant-conditions:
+                repair ()
+                if ready:
+                    mark-happened-once timestamp
+                    count = 2
+                end
+            end
+            """;
+        const string members = "private bool ready; private DateTime timestamp; private int count; private void repair() {}";
+        var result = Run(input, members);
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var root = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot();
+        var method = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>(),
+            m => m.Identifier.ValueText == "invariantConditions");
+        Assert.True(method.Modifiers.Any(m => m.IsKind(SyntaxKind.OverrideKeyword)));
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("repair();"), method.Body!.Statements[0]));
+        var conditional = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax>(method.Body.Statements[1]);
+        var body = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>(conditional.Statement);
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("setIfNeverHappened(ref timestamp);"), body.Statements[0]));
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("count = 2;"), body.Statements[1]));
+        Assert.Contains(Run(input + "\ninvariant-conditions:\nend", members).Diagnostics,
+            d => d.GetMessage().Contains("Duplicate invariant-conditions"));
+        Assert.Contains(Run(input, members + " public override void invariantConditions() {}").Diagnostics,
+            d => d.GetMessage().Contains("invariant-conditions collides"));
+    }
+
+    [Fact]
+    public void InvariantConditions_MigrateHelperNestedRulesQualifiedRefAndComments()
+    {
+        const string source = """
+            using Seg;
+            namespace Demo
+            {
+                partial class World
+                {
+                    // helper rationale
+                    public bool allowed()
+                    {
+                        return ready && /* keep guard rationale */ !blocked;
+                    }
+                    // lifecycle rationale
+                    public override void invariantConditions()
+                    {
+                        repair(); // repair before other rules
+                        if (allowed())
+                        {
+                            // nested rule
+                            if (count > 1)
+                                Seg.Utils.setIfNeverHappened(ref timestamp);
+                            else
+                                count = 3;
+                        }
+                        else if (blocked)
+                        {
+                            count = 4;
+                        }
+                        // historical disabled code
+                    }
+                }
+            }
+            """;
+        var migrated = CSharpToSegTranspiler.MigrateInvariantConditions("rules.cs", source, "game");
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(1, migrated.Helpers);
+        Assert.Equal(6, migrated.Comments);
+        Assert.Contains("def allowed ret bool:", migrated.SegText);
+        Assert.Contains("mark-happened-once timestamp", migrated.SegText);
+        Assert.Contains("// historical disabled code", migrated.SegText);
+        Assert.Equal(migrated.SegText, CSharpToSegTranspiler.MigrateInvariantConditions("rules.cs", source, "game").SegText);
+        var result = Run(migrated.SegText,
+            "private bool ready, blocked; private DateTime timestamp; private int count; private void repair() {}");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        Assert.False(CSharpToSegTranspiler.MigrateInvariantConditions("rules.cs",
+            source.Replace("repair();", "while (ready) repair();"), "game").Succeeded);
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

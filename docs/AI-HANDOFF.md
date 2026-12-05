@@ -244,3 +244,12 @@ translation and handler extraction supported. New generic preview tool
 emits three SEG groups (rooms and helper functions), residual C# sources
 and AST verification. No private game contents in engine. Local tests and
 consumer migration/build pending; combined test budget 120 seconds.
+
+## Tranche 13C — invariant conditions
+
+The room behavior relocation completed on the consumer. Approved world-level
+invariant-conditions syntax, no scheduling changes. Implemented parser,
+binder, generator, indexing/ownership, extraction and structural preview
+migration with synthetic tests. Qualified ref timestamp calls map to the
+existing mark-happened-once statement. Preserve ordered rules, helper bodies
+and comments. Local validation pending; 120 s total test/preview budget.

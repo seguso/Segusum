@@ -517,3 +517,19 @@ C# name and cycle dispatches and named arguments, keeps all existing room data
 and preparation blocks, and emits three ordered SEG groups plus the residual
 C# files. It does not write to the original source paths. Local consumer build
 is required before committing migration output.
+
+## Invariant conditions
+
+Optional singleton world lifecycle `invariant-conditions:` ... `end`
+implements the existing parameterless public override `invariantConditions()`.
+Statements run in their authored order; engine invocation sites do not change.
+Duplicate declarations and authored C# override collisions are errors. Ordinary
+helpers use `def`. The existing `mark-happened-once` supports C# ref timestamp
+migration, including qualified Seg.Utils calls.
+
+`migrate-invariants <file.cs> --world WORLD --output NEW.seg` previews a partial
+class containing only the invariant override and parameterless bool helpers.
+The preview checks nested condition/statement equivalence, comment inventory
+and order; the original file is not modified. Validate consumer compilation
+before removing the original C# source. Helpers become ordinary private SEG
+definitions; callers outside the partial world class require separate review.

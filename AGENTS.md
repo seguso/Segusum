@@ -49,6 +49,7 @@ Tra i lifecycle gameplay supportati ci sono:
 - `after-action-executed`
 - `before-action-executed`
 - `start-game`
+- `invariant-conditions` (world-level, singleton)
 - `prepare-room` (inside a room, with optional `when`), `default-prepare-room`, `prepare-dialog`
 
 `start-game` mappa `startGameCutScene()`. Gli helper chiamati, per esempio `scenaIntro()`, restano normali `def`, non lifecycle speciali.
