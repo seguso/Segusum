@@ -59,7 +59,7 @@ Il Tooling Host:
 - propaga cancellation fino a parser, parse cache, semantic workspace e rename validation;
 - deve restare responsive anche con overlay editor incompleti/malformati.
 
-Ricordare che la VS Code extension può avviare direttamente il Tooling Host dal checkout locale: dopo fix al tooling host, ricompilare la DLL e fare Reload Window; reinstallare il VSIX da solo non prova che il host runtime sia aggiornato.
+La launch action `DSL: Build & Install Segusum VSIX (LSP)` appartiene esclusivamente a Segusum. Il comando npm costruisce client e host, poi crea uno staging temporaneo con versione numerica crescente rispetto a manifest, VSIX locali e installazioni VS Code; non modifica i manifest tracciati. Per ripetere il packaging senza build usare `DSL: Package new VSIX (no rebuild)` e poi `DSL: Install latest VSIX (no rebuild)`. Dopo installazione ricaricare la finestra del consumer. Il passaggio manuale da 0.1.8 a 0.1.9 ha risolto EPERM/reinstallazione su Windows; il nuovo workflow automatico richiede verifica locale. Il restore .NET richiede una sorgente NuGet abilitata. Eventuali override espliciti del languageServerPath devono essere verificati separatamente.
 
 ### UI assets engine/game
 
