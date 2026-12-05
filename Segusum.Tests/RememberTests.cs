@@ -169,8 +169,8 @@ public sealed class RememberTests
             i.canChangeRoom = false;
         }
         public override void beforeRoomChangeManual(Room from, Room to, WalkPath pathFromTo, WalkPath completePath, BeforeRoomChangeInput i) => ManualBeforeRoomChangeCalls++;
-        public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room roomTarget) { }
-        public override void beforeExecuteDialogSetAspects() { }
+        public override void prepareRoom(Room roomTarget) { }
+        public override void prepareDialog() { }
         public override bool rebuildXmlToTranslateObjects(out string lang) { lang = ""; return false; }
         public override void onWalkPathNotFound(Room roomTarget) { }
         public override LogicObj loHideInside() => null!;

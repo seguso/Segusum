@@ -30,14 +30,14 @@ public sealed record StateDeclaration(string Name,string Type,DslExpression? Ini
     public SourceSpan NameSpan { get; init; } = Span;
 }
 public sealed record RoomPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
-public sealed record RoomAspectsBlock(DslExpression? Condition,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);
-public sealed record DefaultRoomAspectsDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
-public sealed record BeforeDialogAspectsDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
+public sealed record PrepareRoomBlock(DslExpression? Condition,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);
+public sealed record DefaultPrepareRoomDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
+public sealed record PrepareDialogDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record RoomDeclaration(string Name,IReadOnlyList<RoomPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
     public SourceSpan EndSpan { get; init; } = Span;
-    public RoomAspectsBlock? Aspects { get; init; }
+    public PrepareRoomBlock? Preparation { get; init; }
 }
 public sealed record FunctionDeclaration(string Name,IReadOnlyList<(string Name,string Type)> Parameters,string? ReturnType,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span)
 {

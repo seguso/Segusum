@@ -261,12 +261,12 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
-                case RoomDeclaration { Aspects: { } aspects }:
-                    BindAspects(aspects.Body, aspects.Condition, aspects.Span); break;
-                case DefaultRoomAspectsDeclaration fallback:
-                    BindAspects(fallback.Body, null, fallback.Span); break;
-                case BeforeDialogAspectsDeclaration dialog:
-                    BindAspects(dialog.Body, null, dialog.Span); break;
+                case RoomDeclaration { Preparation: { } aspects }:
+                    BindPreparation(aspects.Body, aspects.Condition, aspects.Span); break;
+                case DefaultPrepareRoomDeclaration fallback:
+                    BindPreparation(fallback.Body, null, fallback.Span); break;
+                case PrepareDialogDeclaration dialog:
+                    BindPreparation(dialog.Body, null, dialog.Span); break;
                 case StateDeclaration s:
                     if (s.Initializer != null)
                     {
@@ -295,7 +295,7 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateBeforeActionExecuted", () => CheckDuplicateBeforeActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
         profile.MeasureAction("CheckDuplicateStartState", () => CheckDuplicateStartState(declarations));
-        CheckAspectOverrides(declarations);
+        CheckPreparationOverrides(declarations);
         bindCancellation.ThrowIfCancellationRequested();
     }
 
@@ -369,25 +369,25 @@ public sealed class DslBinder
         }
     }
 
-    private void CheckAspectOverrides(IReadOnlyList<DslDeclaration> declarations)
+    private void CheckPreparationOverrides(IReadOnlyList<DslDeclaration> declarations)
     {
-        var fallbacks = declarations.OfType<DefaultRoomAspectsDeclaration>().ToArray();
-        var dialogs = declarations.OfType<BeforeDialogAspectsDeclaration>().ToArray();
+        var fallbacks = declarations.OfType<DefaultPrepareRoomDeclaration>().ToArray();
+        var dialogs = declarations.OfType<PrepareDialogDeclaration>().ToArray();
         foreach (var duplicate in fallbacks.Skip(1))
-            Report("SEGDSL341", "Duplicate default-room-aspects declaration.", duplicate.Span);
+            Report("SEGDSL341", "Duplicate default-prepare-room declaration.", duplicate.Span);
         foreach (var duplicate in dialogs.Skip(1))
-            Report("SEGDSL341", "Duplicate before-dialog-aspects declaration.", duplicate.Span);
-        var firstRoom = declarations.OfType<RoomDeclaration>().FirstOrDefault(r => r.Aspects != null);
-        var roomSpan = firstRoom?.Aspects?.Span ?? fallbacks.FirstOrDefault()?.Span;
-        if (roomSpan is { } span && world.GetMembers("beforeRoomChangeManualAndAutoSetRoomAspects").OfType<IMethodSymbol>()
+            Report("SEGDSL341", "Duplicate prepare-dialog declaration.", duplicate.Span);
+        var firstRoom = declarations.OfType<RoomDeclaration>().FirstOrDefault(r => r.Preparation != null);
+        var roomSpan = firstRoom?.Preparation?.Span ?? fallbacks.FirstOrDefault()?.Span;
+        if (roomSpan is { } span && world.GetMembers("prepareRoom").OfType<IMethodSymbol>()
             .Any(m => m.Parameters.Length == 1 && !SegusumGeneratedSource.IsGenerated(m)))
-            Report("SEGDSL341", "Room aspects already have a C# override.", span);
-        if (dialogs.Length != 0 && world.GetMembers("beforeExecuteDialogSetAspects").OfType<IMethodSymbol>()
+            Report("SEGDSL341", "Room preparation already has a C# override.", span);
+        if (dialogs.Length != 0 && world.GetMembers("prepareDialog").OfType<IMethodSymbol>()
             .Any(m => m.Parameters.Length == 0 && !SegusumGeneratedSource.IsGenerated(m)))
-            Report("SEGDSL341", "Dialog aspects already have a C# override.", dialogs[0].Span);
+            Report("SEGDSL341", "Dialog preparation already has a C# override.", dialogs[0].Span);
     }
 
-    private void BindAspects(IReadOnlyList<DslStatement> body, DslExpression? condition, SourceSpan span)
+    private void BindPreparation(IReadOnlyList<DslStatement> body, DslExpression? condition, SourceSpan span)
     {
         var previousScope = activeDslScope;
         var previous = new Dictionary<string, DslSymbolIdentity>(activeDslSymbols, StringComparer.Ordinal);
@@ -399,7 +399,7 @@ public sealed class DslBinder
         {
             var scope = new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal);
             if (condition != null)
-                Require(BindExpression(condition, scope), compilation.GetSpecialType(SpecialType.System_Boolean), condition.Span, "aspects when must be bool.");
+                Require(BindExpression(condition, scope), compilation.GetSpecialType(SpecialType.System_Boolean), condition.Span, "prepare-room when must be bool.");
             BindStatements(body, scope, null);
         }
         finally
@@ -419,9 +419,9 @@ public sealed class DslBinder
         BeforeActionExecutedDeclaration b => b.Body,
         StartGameDeclaration s => s.Body,
         StartStateDeclaration s => s.Body,
-        RoomDeclaration { Aspects: { } a } => a.Body,
-        DefaultRoomAspectsDeclaration a => a.Body,
-        BeforeDialogAspectsDeclaration a => a.Body,
+        RoomDeclaration { Preparation: { } a } => a.Body,
+        DefaultPrepareRoomDeclaration a => a.Body,
+        PrepareDialogDeclaration a => a.Body,
         _ => Array.Empty<DslStatement>()
     };
 
@@ -1596,7 +1596,7 @@ public sealed class DslBinder
         }
     }
     private static IEnumerable<CycleElementDeclaration> FindNestedElements(DslDeclaration declaration) => declaration switch
-    { HandlerDeclaration h => FindNested(h.Body), FunctionDeclaration f => FindNested(f.Body), RoomDeclaration { Aspects: { } a } => FindNested(a.Body), DefaultRoomAspectsDeclaration a => FindNested(a.Body), BeforeDialogAspectsDeclaration a => FindNested(a.Body), _ => Enumerable.Empty<CycleElementDeclaration>() };
+    { HandlerDeclaration h => FindNested(h.Body), FunctionDeclaration f => FindNested(f.Body), RoomDeclaration { Preparation: { } a } => FindNested(a.Body), DefaultPrepareRoomDeclaration a => FindNested(a.Body), PrepareDialogDeclaration a => FindNested(a.Body), _ => Enumerable.Empty<CycleElementDeclaration>() };
     private static IEnumerable<CycleElementDeclaration> FindNested(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch { AddCycleElementStatement a => new[] { new CycleElementDeclaration(a.Cycle, a.Id, a.Important, a.Repeat, a.Condition, a.Body, a.Span) }.Concat(FindNested(a.Body)), IfStatement i => i.Branches.SelectMany(x => FindNested(x.Body)).Concat(i.ElseBody == null ? Enumerable.Empty<CycleElementDeclaration>() : FindNested(i.ElseBody)), _ => Enumerable.Empty<CycleElementDeclaration>() });
     private static IEnumerable<CycleElementDeclaration> AllElements(DslDeclaration declaration) => declaration switch
     {
@@ -1612,9 +1612,9 @@ public sealed class DslBinder
         CycleElementDeclaration c => FindNamedCutscenes(c.Body),
         BeforeRoomChangeDeclaration b => FindNamedCutscenes(b.Body),
         AfterActionExecutedDeclaration a => FindNamedCutscenes(a.Body),
-        RoomDeclaration { Aspects: { } a } => FindNamedCutscenes(a.Body),
-        DefaultRoomAspectsDeclaration a => FindNamedCutscenes(a.Body),
-        BeforeDialogAspectsDeclaration a => FindNamedCutscenes(a.Body),
+        RoomDeclaration { Preparation: { } a } => FindNamedCutscenes(a.Body),
+        DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
+        PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),
         _ => Enumerable.Empty<NamedCutsceneStatement>()
     };
     private static IEnumerable<NamedCutsceneStatement> FindNamedCutscenes(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch

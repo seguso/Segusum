@@ -913,7 +913,7 @@ namespace Seg
 
         public static GetRoomRes creaRoomDaDareAlClient(WorldBase w, string[] savenames, bool isTextMode)
         {
-            w.beforeRoomChangeManualAndAutoSetRoomAspects(w.curRoom); // risetto gli aspect prima di darli al client. necessario se no restano gli aspect dell'ultimo dialogo
+            w.prepareRoom(w.curRoom); // risetto gli aspect prima di darli al client. necessario se no restano gli aspect dell'ultimo dialogo
 
             var roomDesc = w.getRoomDescForClient(savenames, isTextMode);
             return roomDesc;
@@ -1618,7 +1618,7 @@ namespace Seg
 
                             //i.timeMustAdvance = verb != talkTo.i && (!verbsForWhichTimeDoesNotAdvance.Contains(verb)); // per default il tempo avanza sempre tranne per look.
 
-                            w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                            w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
 
                             if (!youAlreadyKnowItWillFail)
@@ -1915,7 +1915,7 @@ namespace Seg
 
                             //i.timeMustAdvance = verb != talkTo.i && (!verbsForWhichTimeDoesNotAdvance.Contains(verb)); // per default il tempo avanza sempre tranne per look.
 
-                            w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                            w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
 
 
@@ -2137,7 +2137,7 @@ namespace Seg
 
                             //i.timeMustAdvance = verb != talkTo.i && (!verbsForWhichTimeDoesNotAdvance.Contains(verb)); // per default il tempo avanza sempre tranne per look.
 
-                            w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                            w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
 
 
@@ -2382,7 +2382,7 @@ namespace Seg
 
                             //i.timeMustAdvance = verb != talkTo.i && (!verbsForWhichTimeDoesNotAdvance.Contains(verb)); // per default il tempo avanza sempre tranne per look.
 
-                            w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                            w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                             ha1.handler(i); // scrive la cutscene, e inoltre può modificare timeMustAdvance e dontEnterDialog e makesNoSenseWithCurrentObjectives
 
@@ -2658,7 +2658,7 @@ namespace Seg
                     if (ha != null)
                     {
 
-                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                         ha.handler(i); // scrive la cutscene, e inoltre può modificare timeMustAdvance e dontEnterDialog
 
@@ -2829,7 +2829,7 @@ namespace Seg
 
 
 
-                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                         ha.handler(i); // scrive la cutscene, e inoltre può modificare timeMustAdvance e dontEnterDialog
 
@@ -2955,7 +2955,7 @@ namespace Seg
                 if (ha != null)
                 {
 
-                    w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                    w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                     ha.handler(i); // scrive la cutscene, e inoltre può modificare timeMustAdvance e dontEnterDialog
 
@@ -3080,7 +3080,7 @@ namespace Seg
                 if (ha != null)
                 {
 
-                    w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                    w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
 
                     ha.handler(i); // scrive la cutscene, e inoltre può modificare timeMustAdvance e dontEnterDialog
@@ -3577,7 +3577,7 @@ namespace Seg
 
 
 
-                w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                 var i = new HandlerInput { };
 
@@ -3613,7 +3613,7 @@ namespace Seg
             }
             else
             {
-                w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
                 if (lo is Character cha)
                 {
                     var fraseLei = "Non ci vedo niente di speciale in lei!".translatable();
@@ -3635,7 +3635,7 @@ namespace Seg
 
                 //        if (cs.isEmpty())
                 //        {
-                //                w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                //                w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
                 //                if (lo is Character cha)
                 //                {
                 //                        var fraseLei = "Non ci vedo niente di speciale in lei!".translatable();
@@ -3784,7 +3784,7 @@ namespace Seg
 
                 if (cs.isEmpty())
                 {
-                    w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                    w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
                                                        //if (lo is Character cha)
                                                        //{
                     var fraseTempl = w.translateDialogOrNarOrAnnotated("Non ricordo niente di particolare su {1}!".translatable(), xdi);
@@ -3893,7 +3893,7 @@ namespace Seg
 
 
 
-            //        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+            //        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
             //        var i = new HandlerInput { };
 
@@ -3929,7 +3929,7 @@ namespace Seg
             //}
             //else
             //{
-            //        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+            //        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
             //        if (lo is Character cha)
             //        {
             //                var fraseLei = "Non ci vedo niente di speciale in lei!".translatable();
@@ -4269,7 +4269,7 @@ namespace Seg
         //                                {
         //                                        w.setCurrentCs(cs);
 
-        //                                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+        //                                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
         //                                        ha.handler(i);
         //                                        w.clearCurrentCs();
@@ -4388,7 +4388,7 @@ namespace Seg
                     {
 
 
-                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                         ha.handler(i);
 
@@ -4609,7 +4609,7 @@ namespace Seg
         //                        var ha = frasiCheMatchano.Single();
 
 
-        //                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+        //                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
         //                        ha.handler(i);
 
@@ -4744,7 +4744,7 @@ namespace Seg
 
 
 
-        //                        w.beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+        //                        w.prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
         //                        handlerDaEseguire.handler(i);
 

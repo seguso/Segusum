@@ -262,13 +262,14 @@ namespace Seg
         public virtual void beforeRoomChangeManual(Room from, Room to, WalkPath pathFromTo, WalkPath completePath, BeforeRoomChangeInput i) { }
 
         /// <summary>
-        /// needed to set the character aspects in the location
+        /// Prepares the room presentation before arrival narration or a room response.
+        /// May run repeatedly without a room transition.
         /// </summary>
         /// <param name="roomTarget"></param>
-        public abstract void beforeRoomChangeManualAndAutoSetRoomAspects(Room roomTarget);
+        public abstract void prepareRoom(Room roomTarget);
 
 
-        public abstract void beforeExecuteDialogSetAspects();
+        public abstract void prepareDialog();
 
         //public abstract string quickMove(Room roomTarget, List<cutSceneToken> cs);
 
@@ -4125,7 +4126,7 @@ namespace Seg
                 // prima dei rimproveri, devi dire "arrivi nella stanza x" oppure "tizio arriva nella stanza dove sei tu". e questo fa vedere la locazione. quindi gli aspects corretti sono da settare prima, 
                 //perche' possono ess diversi da quelli dei dialoghi.
 
-                beforeRoomChangeManualAndAutoSetRoomAspects(roomTarget); // setta gli aspect
+                prepareRoom(roomTarget); // setta gli aspect
 
                 if (addSentenceYouArriveAt)
                 {
@@ -4223,7 +4224,7 @@ namespace Seg
                                                               randomInputs: rnd);
 
 
-                        beforeExecuteDialogSetAspects(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
+                        prepareDialog(); // all'inizio di ogni dialogo, devo mettere aspect = null, se no partono con l'aspect della room, e ogni dialogo deve sempre dire aspect = null
 
                         handler.handler(i);
                         //w.onRoomChanged(hoAppenaCambiatoStanza, rnd);

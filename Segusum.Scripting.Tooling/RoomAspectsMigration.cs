@@ -34,9 +34,9 @@ public static partial class CSharpToSegTranspiler
         if (parsed.Diagnostics.Count != 0 || parsed.Document.WorldId == null)
             return Fail("The target SEG document must parse without diagnostics.");
         var rooms = parsed.Document.Declarations.OfType<RoomDeclaration>().ToArray();
-        if (rooms.Length == 0 || rooms.Any(r => r.Aspects != null || r.Properties.Any(p => !DslRoomSemantics.TryGetString(p.Value, out _))) ||
+        if (rooms.Length == 0 || rooms.Any(r => r.Preparation != null || r.Properties.Any(p => !DslRoomSemantics.TryGetString(p.Value, out _))) ||
             rooms.Select(r => r.Name).Distinct(StringComparer.Ordinal).Count() != rooms.Length ||
-            parsed.Document.Declarations.Any(d => d is DefaultRoomAspectsDeclaration or BeforeDialogAspectsDeclaration))
+            parsed.Document.Declarations.Any(d => d is DefaultPrepareRoomDeclaration or PrepareDialogDeclaration))
             return Fail("Expected unique room declarations without existing aspects.");
         var roomNames = rooms.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
         var classes = root.DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
@@ -48,8 +48,8 @@ public static partial class CSharpToSegTranspiler
         if (members.Count != 2 || members.Any(m => m is not MethodDeclarationSyntax))
             return Fail("The input must contain only the two aspect overrides.");
         var methods = members.OfType<MethodDeclarationSyntax>().ToArray();
-        var location = methods.FirstOrDefault(m => m.Identifier.ValueText == "beforeRoomChangeManualAndAutoSetRoomAspects");
-        var dialog = methods.FirstOrDefault(m => m.Identifier.ValueText == "beforeExecuteDialogSetAspects");
+        var location = methods.FirstOrDefault(m => m.Identifier.ValueText is "prepareRoom" or "beforeRoomChangeManualAndAutoSetRoomAspects");
+        var dialog = methods.FirstOrDefault(m => m.Identifier.ValueText is "prepareDialog" or "beforeExecuteDialogSetAspects");
         bool IsOverride(MethodDeclarationSyntax? m) => m?.Body != null &&
             m.Modifiers.Any(x => x.IsKind(SyntaxKind.OverrideKeyword)) &&
             m.ReturnType.ToString() == "void" && m.AttributeLists.Count == 0;
@@ -170,7 +170,7 @@ public static partial class CSharpToSegTranspiler
                 return Fail("Room dispatch must test a unique SEG room identity first, optionally followed by a guard.", StartLine(current));
             if (RefersToTarget(current.Statement) || (guard != null && RefersToTarget(guard)))
                 return Fail("Aspect body or guard refers to the C# target parameter; explicit migration required.", StartLine(current));
-            var sb = new StringBuilder().AppendLine().Append("    aspects");
+            var sb = new StringBuilder().AppendLine().Append("    prepare-room");
             if (guard != null) sb.Append(" when ").Append(Nested(guard));
             sb.AppendLine(":");
             CommentsBetween(sb, cursorBeforeBranch, current.Statement.SpanStart, 2);
@@ -188,13 +188,13 @@ public static partial class CSharpToSegTranspiler
         if (fallback != null)
         {
             if (RefersToTarget(fallback)) return Fail("Default aspect body refers to the C# target parameter.", StartLine(fallback));
-            tail.AppendLine().AppendLine("default-room-aspects:");
+            tail.AppendLine().AppendLine("default-prepare-room:");
             CommentsBetween(tail, cursorBeforeBranch, fallback.SpanStart, 1);
             EmitBody(fallback, tail, 1);
             CommentsBetween(tail, fallback.Span.End, location.Span.End, 1);
             tail.AppendLine("end");
         }
-        tail.AppendLine().AppendLine("before-dialog-aspects:");
+        tail.AppendLine().AppendLine("prepare-dialog:");
         CommentsBetween(tail, location.Span.End, dialog.Body!.SpanStart, 1);
         EmitBody(dialog.Body, tail, 1);
         CommentsBetween(tail, dialog.Body.Span.End, dialog.Span.End, 1);
@@ -222,7 +222,7 @@ public static partial class CSharpToSegTranspiler
             return Fail("Generated aspects failed to parse: " + string.Join("; ", roundTrip.Diagnostics.Select(d => d.Message)));
         var actual = roundTrip.Document.Declarations.OfType<RoomDeclaration>().ToArray();
         if (!actual.Select(r => r.Name).SequenceEqual(rooms.Select(r => r.Name), StringComparer.Ordinal) ||
-            actual.Count(r => r.Aspects != null) != branches.Count)
+            actual.Count(r => r.Preparation != null) != branches.Count)
             return Fail("Room identity/order or aspect count mismatch.");
         for (var i = 0; i < rooms.Length; i++)
         {
@@ -232,7 +232,7 @@ public static partial class CSharpToSegTranspiler
         }
         foreach (var branch in branches)
         {
-            var migrated = actual.Single(r => r.Name == branch.Room).Aspects!;
+            var migrated = actual.Single(r => r.Name == branch.Room).Preparation!;
             if ((branch.Guard == null) != (migrated.Condition == null) ||
                 (branch.Guard != null && !MigrationVerifier.CompareAspectCondition(branch.Guard, migrated.Condition!)))
                 return Fail("Aspect guard round-trip mismatch for " + branch.Room);
@@ -240,14 +240,14 @@ public static partial class CSharpToSegTranspiler
             if (comparison.Status != EquivalenceStatus.Pass)
                 return Fail("Aspect body round-trip mismatch for " + branch.Room + ": " + comparison.Detail);
         }
-        var actualFallback = roundTrip.Document.Declarations.OfType<DefaultRoomAspectsDeclaration>().SingleOrDefault();
+        var actualFallback = roundTrip.Document.Declarations.OfType<DefaultPrepareRoomDeclaration>().SingleOrDefault();
         if ((fallback == null) != (actualFallback == null)) return Fail("Default branch round-trip mismatch.");
         if (fallback != null)
         {
             var check = MigrationVerifier.CompareAspectBody(Statements(fallback), actualFallback!.Body);
             if (check.Status != EquivalenceStatus.Pass) return Fail("Default aspect body mismatch: " + check.Detail);
         }
-        var actualDialog = roundTrip.Document.Declarations.OfType<BeforeDialogAspectsDeclaration>().Single();
+        var actualDialog = roundTrip.Document.Declarations.OfType<PrepareDialogDeclaration>().Single();
         var dialogCheck = MigrationVerifier.CompareAspectBody(dialog.Body.Statements, actualDialog.Body);
         if (dialogCheck.Status != EquivalenceStatus.Pass) return Fail("Dialog aspect body mismatch: " + dialogCheck.Detail);
         return new(generated, branches.Select(b => b.Room).ToArray(), consumed.Count, diagnostics);

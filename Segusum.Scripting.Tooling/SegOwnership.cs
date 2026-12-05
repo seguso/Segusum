@@ -164,9 +164,9 @@ public static class SegOwnership
             BeforeActionExecutedDeclaration => new[] { "beforeActionExecuted" },
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
-            RoomDeclaration { Aspects: not null } => new[] { "beforeRoomChangeManualAndAutoSetRoomAspects" },
-            DefaultRoomAspectsDeclaration => new[] { "beforeRoomChangeManualAndAutoSetRoomAspects" },
-            BeforeDialogAspectsDeclaration => new[] { "beforeExecuteDialogSetAspects" },
+            RoomDeclaration { Preparation: not null } => new[] { "prepareRoom" },
+            DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
+            PrepareDialogDeclaration => new[] { "prepareDialog" },
             _ => Array.Empty<string>()
         }).Distinct(StringComparer.Ordinal);
         foreach (var name in specialNames)
@@ -497,10 +497,10 @@ public static class SegOwnership
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
             case RoomDeclaration room:
                 Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);
-                if (room.Aspects != null) { AddExpression(room.Aspects.Condition, refs); WalkStatements(room.Aspects.Body, cycles, scenes, refs); }
+                if (room.Preparation != null) { AddExpression(room.Preparation.Condition, refs); WalkStatements(room.Preparation.Body, cycles, scenes, refs); }
                 break;
-            case DefaultRoomAspectsDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
-            case BeforeDialogAspectsDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
+            case DefaultPrepareRoomDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
+            case PrepareDialogDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
             case StateDeclaration state: Add(refs, state.Name); AddExpression(state.Initializer, refs); break;
         }
     }

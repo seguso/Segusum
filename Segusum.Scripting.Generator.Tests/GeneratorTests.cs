@@ -34,16 +34,16 @@ public sealed class GeneratorTests
     public void RoomAspects_GenerateGuardedDispatchAndExplicitFallback()
     {
         var source = AspectRoomFixture.Replace("\r\n", "\n").Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
-            "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when ready:\n        count = 1\n    end\nend")
-            + "\ndefault-room-aspects:\n    count = 2\nend\nbefore-dialog-aspects:\n    count = 3\nend\n";
-        Assert.Contains("aspects when ready:", source);
+            "    whatToSayWhenEnteringRoom = \"North\"\n    prepare-room when ready:\n        count = 1\n    end\nend")
+            + "\ndefault-prepare-room:\n    count = 2\nend\nprepare-dialog:\n    count = 3\nend\n";
+        Assert.Contains("prepare-room when ready:", source);
         var result = Run(source, "private bool ready; private int count;");
         Assert.Empty(result.Diagnostics);
         AssertGeneratedCompilationSucceeds(result);
         var methods = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot()
             .DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().ToArray();
-        var roomMethod = Assert.Single(methods, m => m.Identifier.ValueText == "beforeRoomChangeManualAndAutoSetRoomAspects");
-        var dialogMethod = Assert.Single(methods, m => m.Identifier.ValueText == "beforeExecuteDialogSetAspects");
+        var roomMethod = Assert.Single(methods, m => m.Identifier.ValueText == "prepareRoom");
+        var dialogMethod = Assert.Single(methods, m => m.Identifier.ValueText == "prepareDialog");
         var dispatch = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax>(Assert.Single(roomMethod.Body!.Statements));
         Assert.True(SyntaxFactory.AreEquivalent(
             SyntaxFactory.ParseExpression("__segRoomTarget == this.northRoom && (ready)"), dispatch.Condition));
@@ -65,19 +65,19 @@ public sealed class GeneratorTests
     public void RoomAspects_RejectDuplicateBlocksAndInvalidGuards()
     {
         var invalid = AspectRoomFixture.Replace("\r\n", "\n").Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
-            "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when 42:\n    end\nend");
-        Assert.Contains("aspects when 42:", invalid);
-        Assert.Contains(Run(invalid).Diagnostics, d => d.GetMessage().Contains("aspects when must be bool", StringComparison.Ordinal));
-        var duplicate = invalid.Replace("    aspects when 42:\n    end", "    aspects:\n    end\n    aspects:\n    end");
-        Assert.Contains(Run(duplicate).Diagnostics, d => d.GetMessage().Contains("Duplicate aspects block", StringComparison.Ordinal));
-        Assert.Contains(Run(AspectRoomFixture + "\ndefault-room-aspects:\nend\ndefault-room-aspects:\nend").Diagnostics,
-            d => d.GetMessage().Contains("Duplicate default-room-aspects", StringComparison.Ordinal));
-        Assert.Contains(Run(AspectRoomFixture + "\nbefore-dialog-aspects:\nend",
-            "public override void beforeExecuteDialogSetAspects() { }").Diagnostics,
-            d => d.GetMessage().Contains("Dialog aspects already have a C# override", StringComparison.Ordinal));
-        Assert.Contains(Run(AspectRoomFixture + "\ndefault-room-aspects:\nend",
-            "public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room target) { }").Diagnostics,
-            d => d.GetMessage().Contains("Room aspects already have a C# override", StringComparison.Ordinal));
+            "    whatToSayWhenEnteringRoom = \"North\"\n    prepare-room when 42:\n    end\nend");
+        Assert.Contains("prepare-room when 42:", invalid);
+        Assert.Contains(Run(invalid).Diagnostics, d => d.GetMessage().Contains("prepare-room when must be bool", StringComparison.Ordinal));
+        var duplicate = invalid.Replace("    prepare-room when 42:\n    end", "    prepare-room:\n    end\n    prepare-room:\n    end");
+        Assert.Contains(Run(duplicate).Diagnostics, d => d.GetMessage().Contains("Duplicate prepare-room block", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\ndefault-prepare-room:\nend\ndefault-prepare-room:\nend").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate default-prepare-room", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\nprepare-dialog:\nend",
+            "public override void prepareDialog() { }").Diagnostics,
+            d => d.GetMessage().Contains("Dialog preparation already has a C# override", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\ndefault-prepare-room:\nend",
+            "public override void prepareRoom(Room target) { }").Diagnostics,
+            d => d.GetMessage().Contains("Room preparation already has a C# override", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class GeneratorTests
         const string input = """
             partial class World
             {
-                public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room to)
+                public override void prepareRoom(Room to)
                 {
                     // dispatch note
                     if (to == southRoom)
@@ -109,7 +109,7 @@ public sealed class GeneratorTests
                         count = 3;
                     }
                 }
-                public override void beforeExecuteDialogSetAspects()
+                public override void prepareDialog()
                 {
                     count = 5;
                 }
@@ -117,6 +117,13 @@ public sealed class GeneratorTests
             """;
         var rooms = new DslSource("rooms.seg", AspectRoomFixture);
         var migrated = CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input, rooms);
+        var legacy = input.Replace("prepareRoom", "beforeRoomChangeManualAndAutoSetRoomAspects").Replace("prepareDialog", "beforeExecuteDialogSetAspects");
+        var legacyMigration = CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", legacy, rooms);
+        Assert.True(legacyMigration.Succeeded, string.Join("; ", legacyMigration.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(migrated.SegText, legacyMigration.SegText);
+        Assert.Contains("prepare-room when", migrated.SegText);
+        Assert.Contains("default-prepare-room:", migrated.SegText);
+        Assert.Contains("prepare-dialog:", migrated.SegText);
         Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
         Assert.Equal(2, migrated.Rooms.Count);
         Assert.Equal(2, migrated.Comments);

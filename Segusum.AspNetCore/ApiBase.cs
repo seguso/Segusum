@@ -886,7 +886,7 @@ namespace Seg
 
                 if (w.gs is GameStateViewingRoom)
                 {
-                    w.beforeRoomChangeManualAndAutoSetRoomAspects(w.curRoom); // risetto gli aspect prima di darli al client. necessario se no restano gli aspect dell'ultimo dialogo
+                    w.prepareRoom(w.curRoom); // risetto gli aspect prima di darli al client. necessario se no restano gli aspect dell'ultimo dialogo
 
                     var roomDesc = w.getRoomDescForClient(saveNames, isTextMode);
 
@@ -905,7 +905,7 @@ namespace Seg
                     // non possiamo indicizzare una lista vuota: la room è lo
                     // stato sicuro e coerente da mostrare al client.
                     w.gs = new GameStateViewingRoom();
-                    w.beforeRoomChangeManualAndAutoSetRoomAspects(w.curRoom);
+                    w.prepareRoom(w.curRoom);
                     ret = new SegActionRes(w.cur_time)
                     {
                         room = w.getRoomDescForClient(saveNames, isTextMode)
