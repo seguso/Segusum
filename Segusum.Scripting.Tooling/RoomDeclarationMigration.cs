@@ -80,7 +80,7 @@ public static class RoomDeclarationMigration
                 if (propertyName == "roomId" && (translatable || string.IsNullOrWhiteSpace(value) || !ids.Add(value)))
                     return Fail("Invalid or duplicate roomId.", Line(expression.SpanStart));
                 properties.Add(new(propertyName, value, translatable));
-                var rendered = SymbolDisplay.FormatLiteral(value, true);
+                var rendered = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true);
                 events.Add(new(expression.SpanStart, propertyName + " = " + rendered + (translatable ? ".translatable ()" : ""), 0));
             }
             if (new[] { "roomId", "nameForMap", "whatToSayWhenEnteringRoom" }.Any(x => !propertyNames.Contains(x)))
