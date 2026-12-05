@@ -17,11 +17,15 @@ public sealed class DslSourceStringExtractor
             var document = DslParser.Parse(new DslSource(relativePath, File.ReadAllText(path))).Document;
             foreach (var declaration in document.Declarations)
             {
+                if (declaration is ExpGroupDeclaration { Intro: { } groupIntro })
+                    Add(result, groupIntro, relativePath, groupIntro.Span.Line);
                 if (declaration is ObjectDeclaration entity)
                 {
                     foreach (var property in entity.Properties)
                         if (DslObjectSemantics.IsTranslatable(property.Name))
                             Add(result, property.Value, relativePath, property.Value.Span.Line);
+                    foreach (var context in entity.ExplanationContexts)
+                        if (context.Intro != null) Add(result, context.Intro, relativePath, context.Intro.Span.Line);
                     if (entity.DynamicName != null)
                     {
                         Walk(entity.DynamicName.Body, result, relativePath);

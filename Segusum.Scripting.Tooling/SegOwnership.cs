@@ -172,7 +172,9 @@ public static class SegOwnership
             DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
             PrepareDialogDeclaration => new[] { "prepareDialog" },
             _ => Array.Empty<string>()
-        }).Distinct(StringComparer.Ordinal);
+        }).Concat(declarations.Any(DslExplanationLinkSemantics.HasLinks) ? new[] { "configureObjectLinks" } : Array.Empty<string>())
+            .Concat(declarations.OfType<ExpGroupDeclaration>().Any(g => g.Global) ? new[] { "getGlobalExplanations" } : Array.Empty<string>())
+            .Distinct(StringComparer.Ordinal);
         foreach (var name in specialNames)
         {
             var historical = historicalMethods.Where(x => x.Name == name).ToArray();
@@ -500,17 +502,37 @@ public static class SegOwnership
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case InvariantConditionsDeclaration invariant: WalkStatements(invariant.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
+            case ExpGroupDeclaration group:
+                Add(refs, group.Name); foreach (var member in group.Members) AddExpression(member, refs);
+                AddExpression(group.Intro, refs); break;
+            case ExpFamilyDeclaration family:
+                Add(refs, family.Name); foreach (var member in family.Members) AddExpression(member, refs); break;
+            case ExpObjectiveExclusionDeclaration rule:
+                AddExpression(rule.Explanation, refs);
+                foreach (var exception in rule.Exceptions) AddExpression(exception, refs); break;
+            case DefaultTextInputExpGroupDeclaration rule: AddExpression(rule.Group, refs); break;
             case TextEntityDeclaration textEntity:
                 Add(refs, textEntity.Name); foreach (var p in textEntity.Properties) AddExpression(p.Value, refs);
                 AddExpression(textEntity.VisibleWhen, refs);
+                AddExpression(textEntity.Continuations, refs); AddExpression(textEntity.CorrectExplanation, refs);
                 foreach (var target in textEntity.ExcludedExplanations) AddExpression(target, refs);
                 break;
             case VisualDeclaration visual: Add(refs, visual.Name); foreach (var p in visual.Properties) AddExpression(p.Value, refs); break;
             case ObjectDeclaration entity:
                 Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs);
                 if (entity.DynamicName != null) WalkStatements(entity.DynamicName.Body, cycles, scenes, refs);
+                AddExpression(entity.CustomExplanations, refs);
+                foreach (var target in entity.ExcludedExplanations) AddExpression(target, refs);
+                foreach (var context in entity.ExplanationContexts)
+                {
+                    AddExpression(context.Family, refs); AddExpression(context.Group, refs);
+                    AddExpression(context.Condition, refs); AddExpression(context.Intro, refs);
+                }
                 break;
-            case ObjectiveDeclaration goal: Add(refs, goal.Name); foreach (var p in goal.Properties) AddExpression(p.Value, refs); break;
+            case ObjectiveDeclaration goal:
+                Add(refs, goal.Name); foreach (var p in goal.Properties) AddExpression(p.Value, refs);
+                AddExpression(goal.CustomExplanations, refs);
+                foreach (var target in goal.ExcludedExplanations) AddExpression(target, refs); break;
             case RoomDeclaration room:
                 Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);
                 if (room.Preparation != null) AddExpression(room.Preparation.Condition, refs);

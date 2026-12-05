@@ -205,6 +205,10 @@ public static class SegDocumentMerger
         {
             case FunctionDeclaration function:
                 key = function.Name + "(" + string.Join(",", function.Parameters.Select(x => x.Type)) + ")"; break;
+            case ExpGroupDeclaration group: key = "exp-group:" + group.Name; break;
+            case ExpFamilyDeclaration family: key = "exp-family:" + family.Name; break;
+            case ExpObjectiveExclusionDeclaration rule: key = "exclude-exp-from-objectives:" + rule.Explanation.Name; break;
+            case DefaultTextInputExpGroupDeclaration: key = "default-text-input-exp-group"; break;
             case RoomDeclaration room: key = "room:" + room.Name; break;
             case ObjectiveDeclaration goal: key = "objective:" + goal.Name; break;
             case ObjectDeclaration entity: key = "object:" + entity.Name; break;

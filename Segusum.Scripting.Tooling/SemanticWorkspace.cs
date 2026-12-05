@@ -251,7 +251,7 @@ public sealed class DslSemanticWorkspace
             .Select(x => x.First())
             .Select(x => new SemanticReference(definition.DisplayName, new SemanticLocation(x.Path, NormalizeDslSpan(x), x.ReferenceKind), x.CSharpSymbol, x.DslSymbol))
             .ToList();
-        if (definition.DslSymbol is { Kind: "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" } roomIdentity)
+        if (definition.DslSymbol is { Kind: "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" or "exp-group" or "exp-family" } roomIdentity)
         {
             var field = GetGeneratedEntityField(roomIdentity);
             if (field != null)
@@ -354,7 +354,7 @@ public sealed class DslSemanticWorkspace
                 new DslDiagnostic("SEGTOOL006", $"Cannot rename '{definition.DisplayName}' to '{newName}': a {collision.Kind} symbol with that identity already exists.", definition.Location.Span)
             });
         }
-        if (definition.DslSymbol is { Kind: "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" } roomIdentity)
+        if (definition.DslSymbol is { Kind: "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" or "exp-group" or "exp-family" } roomIdentity)
             return RenameEntity(definition, roomIdentity, newName, cancellationToken);
         var dslReferenceTimer = Stopwatch.StartNew();
         var references = GetDslReferences(definition);
@@ -428,13 +428,13 @@ public sealed class DslSemanticWorkspace
 
     private IFieldSymbol? GetGeneratedEntityField(DslSymbolIdentity identity)
         => world.GetMembers(identity.Name).OfType<IFieldSymbol>()
-            .FirstOrDefault(f => f.Type.ToDisplayString() == (identity.Kind switch { "objective" => "Seg.Objective", "object" => "Seg.LogicObj", "character" => "Seg.Character", "aspect" => "Seg.Aspect", "alternate-position" => "Seg.AlternatePosition", "explanation" => "Seg.Explanation", "explanation-with-cont" => "Seg.ExplanationWithCont", "text-input" => "Seg.TextInput", _ => "Seg.Room" }) && SegusumGeneratedSource.IsGenerated(f));
+            .FirstOrDefault(f => f.Type.ToDisplayString() == (identity.Kind switch { "objective" => "Seg.Objective", "object" => "Seg.LogicObj", "character" => "Seg.Character", "aspect" => "Seg.Aspect", "alternate-position" => "Seg.AlternatePosition", "explanation" => "Seg.Explanation", "explanation-with-cont" => "Seg.ExplanationWithCont", "text-input" => "Seg.TextInput", "exp-group" => "Seg.Explanation[]", "exp-family" => "Seg.LogicObj[]", _ => "Seg.Room" }) && SegusumGeneratedSource.IsGenerated(f));
 
     private SemanticDefinition? EntityDefinitionForGeneratedField(ISymbol symbol)
     {
         if (symbol is not IFieldSymbol field || !SegusumGeneratedSource.IsGenerated(field) ||
             !SymbolEqualityComparer.Default.Equals(field.ContainingType, world)) return null;
-        if (!model.DslSymbolsByName.TryGetValue(field.Name, out var identity) || identity.Kind is not ("room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input") ||
+        if (!model.DslSymbolsByName.TryGetValue(field.Name, out var identity) || identity.Kind is not ("room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" or "exp-group" or "exp-family") ||
             !model.DslDefinitions.TryGetValue(identity, out var span)) return null;
         return new SemanticDefinition(identity.Name, new SemanticLocation(span.Path, span, "dsl-definition"), null, identity);
     }
@@ -610,7 +610,7 @@ public sealed class DslSemanticWorkspace
     private static bool SameDsl(DslSymbolIdentity? left, DslSymbolIdentity? right) => left != null && right != null && left.Equals(right);
     private static bool SameDslRenameDomain(DslSymbolIdentity left, DslSymbolIdentity right)
     {
-        static bool IsGlobal(string kind) => kind is "function" or "state" or "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" or "cycle" or "cycle-element" or "named-cutscene";
+        static bool IsGlobal(string kind) => kind is "function" or "state" or "room" or "objective" or "object" or "character" or "aspect" or "alternate-position" or "explanation" or "explanation-with-cont" or "text-input" or "exp-group" or "exp-family" or "cycle" or "cycle-element" or "named-cutscene";
         if (IsGlobal(left.Kind) || IsGlobal(right.Kind)) return IsGlobal(left.Kind) && IsGlobal(right.Kind);
         return left.ScopeSpan.Path == right.ScopeSpan.Path && left.ScopeSpan.Start == right.ScopeSpan.Start;
     }

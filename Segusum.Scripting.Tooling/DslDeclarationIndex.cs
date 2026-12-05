@@ -121,17 +121,35 @@ public sealed class DslDeclarationIndex
     {
         switch (node)
         {
+            case ExpGroupDeclaration group:
+                foreach (var member in group.Members) yield return member;
+                yield return group.Intro; break;
+            case ExpFamilyDeclaration family:
+                foreach (var member in family.Members) yield return member; break;
+            case ExpObjectiveExclusionDeclaration rule:
+                yield return rule.Explanation;
+                foreach (var exception in rule.Exceptions) yield return exception; break;
+            case DefaultTextInputExpGroupDeclaration rule: yield return rule.Group; break;
+            case ExpContextBlock context:
+                yield return context.Family; yield return context.Condition; yield return context.Group; yield return context.Intro; break;
             case TextEntityDeclaration textEntity:
                 foreach (var p in textEntity.Properties) yield return p.Value;
                 yield return textEntity.VisibleWhen;
+                yield return textEntity.Continuations; yield return textEntity.CorrectExplanation;
                 foreach (var target in textEntity.ExcludedExplanations) yield return target;
                 break;
             case VisualDeclaration visual: foreach (var p in visual.Properties) yield return p.Value; break;
             case ObjectDeclaration entity:
                 foreach (var p in entity.Properties) yield return p.Value;
                 if (entity.DynamicName != null) foreach (var x in entity.DynamicName.Body) yield return x;
+                yield return entity.CustomExplanations;
+                foreach (var target in entity.ExcludedExplanations) yield return target;
+                foreach (var context in entity.ExplanationContexts) yield return context;
                 break;
-            case ObjectiveDeclaration goal: foreach (var p in goal.Properties) yield return p.Value; break;
+            case ObjectiveDeclaration goal:
+                foreach (var p in goal.Properties) yield return p.Value;
+                yield return goal.CustomExplanations;
+                foreach (var target in goal.ExcludedExplanations) yield return target; break;
             case RoomDeclaration r:
                 foreach (var p in r.Properties) yield return p.Value;
                 if (r.Preparation != null) yield return r.Preparation.Condition;
