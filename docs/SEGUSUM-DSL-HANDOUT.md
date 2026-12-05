@@ -474,11 +474,11 @@ The next tranche may attach aspects to rooms. Its fallback must execute
 only when the original final else would execute; do not reset every
 character, and preserve the original guard-dependent fallback behavior.
 
-## Room aspects (13B)
+## Room and dialog preparation (13B)
 
-A room can contain at most one optional `aspects:` block, or
-`aspects when (condition):` with a boolean guard. Optional singleton
-world declarations `default-room-aspects:` and `before-dialog-aspects:`
+A room can contain at most one optional `prepare-room:` block, or
+`prepare-room when (condition):` with a boolean guard. Optional singleton
+world declarations `default-prepare-room:` and `prepare-dialog:`
 use the normal statement syntax and end with end. A room match is tested
 before its guard; no matching applicable room executes the explicit default
 if present. No implicit character reset. Each body has its own local scope.
@@ -495,3 +495,5 @@ order is derived from room declarations: this is equivalent for distinct
 room instances with identity tests before guards. Consumers must not alias
 room fields when using this migration. Validate the preview and build the
 consumer before deleting the original override source.
+
+The runtime hooks are named `prepareRoom(Room roomTarget)` and `prepareDialog()`. Room preparation runs before arrival narration and when building room responses, including without movement. These are preparation hooks, not room-change events. Historical C# names are accepted only by the migration tool.

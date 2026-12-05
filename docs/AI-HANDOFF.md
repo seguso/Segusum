@@ -230,3 +230,7 @@ tests on main. Migration tool checks unique room dispatch with structural
 body/guard verification and comment association; author source not deleted
 until consumer build. Targeted tests only (120 s total). Private game sources
 must remain in the private repository.
+
+## Preparation hook rename (13B follow-up)
+
+13B passed the consumer migration and build. The author approved `prepare-room`, `default-prepare-room`, `prepare-dialog` and C# `prepareRoom` / `prepareDialog`. The rename changes no scheduling or gameplay behavior. AST, generator, ownership, translators, tests, sample overrides and the migration output follow the new names. The historical C# migration input remains supported; old SEG keywords are intentionally not supported. Targeted regression verification is pending; keep the combined test budget at 120 seconds.
