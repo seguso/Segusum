@@ -1131,7 +1131,7 @@ public NamedCutSceneId ncsClockInspection = null!;
     [Fact]
     public void WorldDiscoveryUsesExplicitAttributeAndIgnoresDerivedTutorialWorld()
     {
-        var result = RunWithWorld("world game\nvar cyc = new-cycle\nadd cyc xww7\nend", "[SegusumWorld(\"game\")] public abstract partial class GameWorld : WorldBase { protected GameWorld() : base(\"en\") { } protected override void configureActionHandlers() { } } [SegusumWorld(\"tutorial\")] public partial class TutorialWorld : GameWorld { }");
+        var result = RunWithWorld("world game\nvar cyc = new-cycle\nadd cyc fix7\nend", "[SegusumWorld(\"game\")] public abstract partial class GameWorld : WorldBase { protected GameWorld() : base(\"en\") { } protected override void configureActionHandlers() { } } [SegusumWorld(\"tutorial\")] public partial class TutorialWorld : GameWorld { }");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id == "SEGDSL200");
         Assert.Contains("partial class GameWorld", Generated(result));
         Assert.Contains("partial class TutorialWorld", Generated(result));
@@ -1207,15 +1207,15 @@ public NamedCutSceneId ncsClockInspection = null!;
     [Fact]
     public void CycleElementIdGeneratesOneExactPropertyAndUsesIt()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\nend\nadd cyc xww7\nend");
+        var result = Run("var cyc = new-cycle\nadd cyc fix7\nend\nadd cyc fix7\nend");
         Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("Duplicate CycleElementId declaration", StringComparison.Ordinal));
         Assert.Empty(result.GeneratedSources);
 
-        var valid = Run("var cyc = new-cycle\nadd cyc xww7\nend\nnext cyc");
+        var valid = Run("var cyc = new-cycle\nadd cyc fix7\nend\nnext cyc");
         AssertGeneratedCompilationSucceeds(valid);
         var generated = Generated(valid);
-        Assert.Equal(1, Count(generated, "public CycleElemId xww7 { get; set; } = new();"));
-        Assert.Contains("addToCycle(xww7", generated);
+        Assert.Equal(1, Count(generated, "public CycleElemId fix7 { get; set; } = new();"));
+        Assert.Contains("addToCycle(fix7", generated);
     }
 
     [Fact]
@@ -1305,9 +1305,9 @@ public NamedCutSceneId ncsClockInspection = null!;
     [Fact]
     public void ForwardCycleElementReferenceResolvesToTheGeneratedProperty()
     {
-        var result = Run("def use id: CycleElemId:\n helper id\nend\ndef main:\n use xww7\nend\nvar cyc = new-cycle\nadd cyc xww7\nend");
+        var result = Run("def use id: CycleElemId:\n helper id\nend\ndef main:\n use fix7\nend\nvar cyc = new-cycle\nadd cyc fix7\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
-        Assert.Contains("use(xww7)", Generated(result));
+        Assert.Contains("use(fix7)", Generated(result));
         Assert.Contains("helper(id)", Generated(result));
         AssertGeneratedCompilationSucceeds(result);
     }
@@ -1430,7 +1430,7 @@ public NamedCutSceneId ncsClockInspection = null!;
     [InlineData("forever", "Repeat.Forever")]
     public void RepeatModifiersUseRuntimeEnum(string modifier, string emittedValue)
     {
-        var result = Run($"var cyc = new-cycle\nadd cyc xww7 {modifier}\nend");
+        var result = Run($"var cyc = new-cycle\nadd cyc fix7 {modifier}\nend");
         Assert.DoesNotContain(result.Diagnostics, d => d.GetMessage().Contains("Repeat"));
         Assert.Contains(emittedValue, Generated(result));
         AssertGeneratedCompilationSucceeds(result);
@@ -1439,30 +1439,30 @@ public NamedCutSceneId ncsClockInspection = null!;
     [Fact]
     public void OmittedRepeatUsesRuntimeDefaultOverload()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\nend");
+        var result = Run("var cyc = new-cycle\nadd cyc fix7\nend");
         var generated = Generated(result);
         Assert.DoesNotContain("Repeat.", generated);
-        Assert.Contains("addToCycle(xww7", generated);
+        Assert.Contains("addToCycle(fix7", generated);
         AssertGeneratedCompilationSucceeds(result);
     }
 
     [Theory]
-    [InlineData("public CycleElemId xww7 { get; set; } = new();")]
-    [InlineData("public CycleElemId xww7 = new();")]
+    [InlineData("public CycleElemId fix7 { get; set; } = new();")]
+    [InlineData("public CycleElemId fix7 = new();")]
     public void CycleElementIdReusesExistingWorldMemberWithoutRedeclaringIt(string member)
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\nend", member);
+        var result = Run("var cyc = new-cycle\nadd cyc fix7\nend", member);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
-        Assert.DoesNotContain("CycleElemId xww7", generated, StringComparison.Ordinal);
-        Assert.Contains("addToCycle(xww7", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("CycleElemId fix7", generated, StringComparison.Ordinal);
+        Assert.Contains("addToCycle(fix7", generated, StringComparison.Ordinal);
         AssertGeneratedCompilationSucceeds(result);
     }
 
     [Fact]
     public void DomainOperationUsesBoundCyclePropertyAndDateTimeContext()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when (it not-seen-recently 5)\nend\ndef check id: CycleElemId ret bool:\n ret (id was-seen-at-least-once)\nend", "public DateTime? last { get; set; }");
+        var result = Run("var cyc = new-cycle\nadd cyc fix7\n when (it not-seen-recently 5)\nend\ndef check id: CycleElemId ret bool:\n ret (id was-seen-at-least-once)\nend", "public DateTime? last { get; set; }");
         var generated = Generated(result);
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         Assert.Contains("x.notSeenRecently(5)", generated);
@@ -1473,13 +1473,13 @@ public NamedCutSceneId ncsClockInspection = null!;
     [Fact]
     public void NotPrecedenceIsPreservedInGeneratedCSharp()
     {
-        var result = Run("var cyc = new-cycle\nadd cyc xww7\n when (not it not-seen-recently 5)\nend\ndef compare ret bool:\n ret (not a == b)\nend\ndef compare2 ret bool:\n ret (not a != b)\nend\ndef compare3 ret bool:\n ret (not n < m)\nend\ndef seen ret bool:\n ret (not xww7 was-seen-at-least-once)\nend", "public bool a; public bool b; public int n; public int m;");
+        var result = Run("var cyc = new-cycle\nadd cyc fix7\n when (not it not-seen-recently 5)\nend\ndef compare ret bool:\n ret (not a == b)\nend\ndef compare2 ret bool:\n ret (not a != b)\nend\ndef compare3 ret bool:\n ret (not n < m)\nend\ndef seen ret bool:\n ret (not fix7 was-seen-at-least-once)\nend", "public bool a; public bool b; public int n; public int m;");
         Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
         var generated = Generated(result);
         Assert.Contains("return (!(a == b));", generated);
         Assert.Contains("return (!(a != b));", generated);
         Assert.Contains("return (!(n < m));", generated);
-        Assert.Contains("!wasSeenAtLeastOnce(xww7)", generated);
+        Assert.Contains("!wasSeenAtLeastOnce(fix7)", generated);
         Assert.Contains("!x.notSeenRecently(5)", generated);
         AssertGeneratedCompilationSucceeds(result);
     }

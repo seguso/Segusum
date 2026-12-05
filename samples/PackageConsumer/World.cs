@@ -39,6 +39,6 @@ public partial class PackageGame : WorldBase
     public override void beforeActionExecuted(LogicObj lo, Objective obj, Room ro, out bool cancel) => cancel = false;
     public override string imgNotAvailable() => "";
     public override void rememberFailedOnObject(LogicObj lo) { }
-    public CycleElemId GeneratedCycleElement => xww7;
+    public CycleElemId GeneratedCycleElement => fix7;
     public Cycle CallGeneratedDslHelper() => createExampleCycle();
 }

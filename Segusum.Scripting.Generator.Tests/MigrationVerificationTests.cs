@@ -15,8 +15,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void CycleFingerprintPreservesStartMetadataPredicateBodyAndElementOrder()
     {
-        const string csharp = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); } }";
-        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc bb5 important once\n     when (it not-seen-recently 30)\n    end\n    add cyc mammaaiuti2\n     when (it not-seen-recently 20)\n    end\nend\n";
+        const string csharp = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); } }";
+        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc fx5 important once\n     when (it not-seen-recently 30)\n    end\n    add cyc mammaaiuti2\n     when (it not-seen-recently 20)\n    end\nend\n";
         var left = MigrationVerifier.ExtractCSharpCycles("baseline.cs", csharp);
         var right = MigrationVerifier.ExtractDslCycles(new DslSource("current.seg", dsl));
         var check = MigrationVerifier.CompareCycles(left, right);
@@ -26,8 +26,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void CycleFingerprintRejectsMetadataPredicateAndElementChanges()
     {
-        const string csharp = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); } }";
-        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc bb5 once\n     when (it not-seen-recently 20)\n    end\n    add cyc otherId\n    end\nend\n";
+        const string csharp = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); } }";
+        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc fx5 once\n     when (it not-seen-recently 20)\n    end\n    add cyc otherId\n    end\nend\n";
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareCycles(
             MigrationVerifier.ExtractCSharpCycles("baseline.cs", csharp),
             MigrationVerifier.ExtractDslCycles(new DslSource("current.seg", dsl))).Status);
@@ -36,10 +36,10 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void CycleLambdaParameterRenameIsIgnoredButOrderIsNot()
     {
-        const string first = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
-        const string second = "class W { void M() { startCycle(bb5, lastTime => lastTime.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
+        const string first = "class W { void M() { startCycle(fx5, x => x.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
+        const string second = "class W { void M() { startCycle(fx5, lastTime => lastTime.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
         Assert.Equal(MigrationVerifier.ExtractCSharpCycles("a.cs", first)[0].Predicate, MigrationVerifier.ExtractCSharpCycles("b.cs", second)[0].Predicate);
-        const string reordered = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(partner, \"Changed\"); }); } }";
+        const string reordered = "class W { void M() { startCycle(fx5, x => x.notSeenRecently(30), x => { dial(partner, \"Changed\"); }); } }";
         Assert.NotEqual(MigrationVerifier.ExtractCSharpCycles("a.cs", first)[0].BodyEffects, MigrationVerifier.ExtractCSharpCycles("c.cs", reordered)[0].BodyEffects);
     }
 
@@ -56,7 +56,7 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void FluentCycleChainExtractsAllElementsInSourceOrder()
     {
-        const string csharp = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
+        const string csharp = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
         var cycle = Assert.Single(MigrationVerifier.ExtractCSharpCycles("worldOnRoomChanged.cs", csharp));
         Assert.Equal(new[] { "mammaaiuti2", "mammaaiuti3" }, cycle.Elements.Select(x => x.Id));
         Assert.Equal("$cycleElement.notSeenRecently(20)", cycle.Elements[0].Predicate);
@@ -66,8 +66,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void FluentAndSeparateCycleFormsHaveEquivalentFingerprints()
     {
-        const string fluent = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
-        const string separate = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); cyc.addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
+        const string fluent = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
+        const string separate = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); cyc.addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }); cyc.addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareCycles(
             MigrationVerifier.ExtractCSharpCycles("fluent.cs", fluent), MigrationVerifier.ExtractCSharpCycles("separate.cs", separate)).Status);
     }
@@ -75,8 +75,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void FluentCycleOrderAndCardinalityDifferencesFailAgainstDsl()
     {
-        const string csharp = "class W { void M() { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
-        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc bb5 important once\n     when (it not-seen-recently 30)\n    end\n    add cyc mammaaiuti3\n     when (it not-seen-recently 25)\n    end\nend\n";
+        const string csharp = "class W { void M() { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }).addToCycle(mammaaiuti2, x => x.notSeenRecently(20), x => { }).addToCycle(mammaaiuti3, x => x.notSeenRecently(25), x => { }); } }";
+        const string dsl = "world game\ndef cycle:\n    var cyc = new-cycle\n    add cyc fx5 important once\n     when (it not-seen-recently 30)\n    end\n    add cyc mammaaiuti3\n     when (it not-seen-recently 25)\n    end\nend\n";
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareCycles(
             MigrationVerifier.ExtractCSharpCycles("fluent.cs", csharp), MigrationVerifier.ExtractDslCycles(new DslSource("current.seg", dsl))).Status);
     }
@@ -84,7 +84,7 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void UnknownCycleEnumValueIsInconclusive()
     {
-        const string csharp = "class W { void M() { startCycle(bb5, Importance.Unknown, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); } }";
+        const string csharp = "class W { void M() { startCycle(fx5, Importance.Unknown, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { }); } }";
         var cycle = Assert.Single(MigrationVerifier.ExtractCSharpCycles("unknown.cs", csharp));
         Assert.StartsWith("unverifiable:Importance.Unknown", cycle.Importance, StringComparison.Ordinal);
         Assert.Equal(EquivalenceStatus.Inconclusive, MigrationVerifier.CompareCycles(new[] { cycle }, new[] { cycle }).Status);

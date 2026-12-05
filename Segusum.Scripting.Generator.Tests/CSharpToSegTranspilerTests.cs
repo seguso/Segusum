@@ -241,9 +241,9 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ExistingCycleFluentChainIsEmittedInSourceOrder()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { cyc.addToCycle(bas2, x => x.notSeenRecently(2), x => { if (ready) { dial(partner, \"[[translation]]\"); } }).addToCycle(bas3, x => x.notSeenRecently(3), x => { timestamp = DateTime.Now; }); }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { cyc.addToCycle(fix2, x => x.notSeenRecently(2), x => { if (ready) { dial(partner, \"[[translation]]\"); } }).addToCycle(fix3, x => x.notSeenRecently(3), x => { timestamp = DateTime.Now; }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
-        Assert.True(result.Text.IndexOf("add cyc bas2", StringComparison.Ordinal) < result.Text.IndexOf("add cyc bas3", StringComparison.Ordinal), result.Text);
+        Assert.True(result.Text.IndexOf("add cyc fix2", StringComparison.Ordinal) < result.Text.IndexOf("add cyc fix3", StringComparison.Ordinal), result.Text);
         Assert.Contains("[[translation]]", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("Unsupported C# call: addToCycle", StringComparison.Ordinal));
     }
@@ -251,9 +251,9 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ExistingCycleFluentChainAssignedBackToCycleIsFlattened()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { cyc = cyc.addToCycle(bas2, x => true, x => { foo(); }).addToCycle(bas3, x => true, x => { bar(); }); }); } }");
-        Assert.Contains("add cyc bas2", result.Text, StringComparison.Ordinal);
-        Assert.Contains("add cyc bas3", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { cyc = cyc.addToCycle(fix2, x => true, x => { foo(); }).addToCycle(fix3, x => true, x => { bar(); }); }); } }");
+        Assert.Contains("add cyc fix2", result.Text, StringComparison.Ordinal);
+        Assert.Contains("add cyc fix3", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("Unsupported C# call: addToCycle", StringComparison.Ordinal));
     }
 
@@ -376,7 +376,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void StructuralContinuationIndentationIsAlwaysFourSpaces()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, isPossibleNow: () => first && second && third, handler: e => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => first && second && third, x => { using (namedCutScene(ncs, roomA)) { if (first && second && third) { dial(player, \"Ciao\"); } } }); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, isPossibleNow: () => first && second && third, handler: e => { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => first && second && third, x => { using (namedCutScene(ncs, roomA)) { if (first && second && third) { dial(player, \"Ciao\"); } } }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
         foreach (var line in result.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(x => x.Trim().Length != 0))
             Assert.Equal(0, line.TakeWhile(char.IsWhiteSpace).Count() % 4);
@@ -385,7 +385,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ConditionHeadersHaveExactlyOneBlankLineBeforeTheirBodies()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { var cyc = startCycle(bb5, x => first && second && third, x => { if (first && second && third) { foo(); } }); }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { var cyc = startCycle(fx5, x => first && second && third, x => { if (first && second && third) { foo(); } }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         var normalized = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
@@ -805,10 +805,10 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void CycleAndNamedCutsceneAreEmittedStructurally()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { using (namedCutScene(ncs, roomA, objA)) { dial(partner, \"Hello\"); } }).addToCycle(bb6, x => x.notSeenRecently(20), x => { }); execNextInCycle(cyc); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { using (namedCutScene(ncs, roomA, objA)) { dial(partner, \"Hello\"); } }).addToCycle(fx6, x => x.notSeenRecently(20), x => { }); execNextInCycle(cyc); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
-        Assert.Contains("add cyc bb5 important once", result.Text, StringComparison.Ordinal);
-        Assert.Contains("add cyc bb6", result.Text, StringComparison.Ordinal);
+        Assert.Contains("add cyc fx5 important once", result.Text, StringComparison.Ordinal);
+        Assert.Contains("add cyc fx6", result.Text, StringComparison.Ordinal);
         Assert.Contains("named-cutscene ncs", result.Text, StringComparison.Ordinal);
         Assert.Contains("next cyc", result.Text, StringComparison.Ordinal);
     }
@@ -837,7 +837,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void HelperReturnTypeIsPreservedInSegSignature()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, handler: e => { var cyc = MakeCycle(true); }); } private Cycle MakeCycle(bool flag) { return startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => true, x => { }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, handler: e => { var cyc = MakeCycle(true); }); } private Cycle MakeCycle(bool flag) { return startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => true, x => { }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true, null, "game");
         Assert.Contains("def MakeCycle flag: bool ret Cycle:", result.Text, StringComparison.Ordinal);
     }
@@ -908,7 +908,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void CycleAliasRewriteDoesNotTouchStringLiteral()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => foo(x, \"x\"), x => { }); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(fx5, Importance.Important, Repeat.OnlyOnce, x => foo(x, \"x\"), x => { }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Contains("foo it \"x\"", result.Text, StringComparison.Ordinal);
     }
@@ -1280,7 +1280,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void StartGameMapsToLifecycleAndKeepsNamedCutsceneHelperAsDef()
     {
-        const string source = "class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = \"Intro\" }; public override void startGameCutScene() { using (namedCutScene(ncs, roomA, mamma)) { sampleIntro(); } } private void sampleIntro() { narText(\"intro\"); } }";
+        const string source = "class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = \"Intro\" }; public override void startGameCutScene() { using (namedCutScene(ncs, roomA, guide)) { sampleIntro(); } } private void sampleIntro() { narText(\"intro\"); } }";
         var result = CSharpToSegTranspiler.Transpile("start-game.cs", source);
 
         Assert.Contains("start-game:", result.Text, StringComparison.Ordinal);
