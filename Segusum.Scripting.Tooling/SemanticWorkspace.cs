@@ -502,7 +502,7 @@ public sealed class DslSemanticWorkspace
     private static bool SameDsl(DslSymbolIdentity? left, DslSymbolIdentity? right) => left != null && right != null && left.Equals(right);
     private static bool SameDslRenameDomain(DslSymbolIdentity left, DslSymbolIdentity right)
     {
-        static bool IsGlobal(string kind) => kind is "function" or "state" or "cycle" or "cycle-element" or "named-cutscene";
+        static bool IsGlobal(string kind) => kind is "function" or "state" or "room" or "cycle" or "cycle-element" or "named-cutscene";
         if (IsGlobal(left.Kind) || IsGlobal(right.Kind)) return IsGlobal(left.Kind) && IsGlobal(right.Kind);
         return left.ScopeSpan.Path == right.ScopeSpan.Path && left.ScopeSpan.Start == right.ScopeSpan.Start;
     }
