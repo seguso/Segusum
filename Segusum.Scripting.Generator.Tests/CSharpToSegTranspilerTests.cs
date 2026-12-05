@@ -46,8 +46,8 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ExpressionEmitterPreservesLiteralTokenAndBooleanStructure()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { if (ready && !blocked) { dial(camilla, \"[[translation]] ! &&\"); } }); } }");
-        Assert.Contains("camilla: [[translation]] ! &&", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { if (ready && !blocked) { dial(partner, \"[[translation]] ! &&\"); } }); } }");
+        Assert.Contains("partner: [[translation]] ! &&", result.Text, StringComparison.Ordinal);
         Assert.Contains("if (ready and (not blocked)):", result.Text, StringComparison.Ordinal);
     }
 
@@ -105,16 +105,16 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void VerbatimStringArgumentsBecomeValidSegStringsWithoutChangingContent()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { narImg(\"...\", @\"img/camilla-violin.png\"); }); } }");
-        Assert.Contains("narImg \"...\" \"img/camilla-violin.png\"", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("@\"img/camilla-violin.png\"", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { narImg(\"...\", @\"img/sample-instrument.png\"); }); } }");
+        Assert.Contains("narImg \"...\" \"img/sample-instrument.png\"", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("@\"img/sample-instrument.png\"", result.Text, StringComparison.Ordinal);
     }
 
     [Fact]
     public void RuntimeNarrationCallsKeepAllArgumentsOnTheNormalCallPath()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, i => { narRoom(\"...\", roomCamilla, false, alsoShowGraphicsInTextMode: true); narImg(\"...\", \"img/a.png\", alsoShowGraphicsInTextMode: true); }); } }");
-        Assert.Contains("narRoom \"...\" roomCamilla false alsoShowGraphicsInTextMode=true", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, i => { narRoom(\"...\", roomWorkshop, false, alsoShowGraphicsInTextMode: true); narImg(\"...\", \"img/a.png\", alsoShowGraphicsInTextMode: true); }); } }");
+        Assert.Contains("narRoom \"...\" roomWorkshop false alsoShowGraphicsInTextMode=true", result.Text, StringComparison.Ordinal);
         Assert.Contains("narImg \"...\" \"img/a.png\" alsoShowGraphicsInTextMode=true", result.Text, StringComparison.Ordinal);
     }
 
@@ -233,15 +233,15 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ConditionalExpressionIsEmittedAsSegExpression()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var protag = camilla.isInCurParty() ? camilla : olivia; protag = ifReady ? camilla : olivia; foo(camilla.isInCurParty() ? camilla : olivia); }); } }");
-        Assert.Contains("var protag = if (camilla.isInCurParty) then camilla else olivia", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { var protag = partner.isInCurParty() ? partner : player; protag = ifReady ? partner : player; foo(partner.isInCurParty() ? partner : player); }); } }");
+        Assert.Contains("var protag = if (partner.isInCurParty) then partner else player", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
     [Fact]
     public void ExistingCycleFluentChainIsEmittedInSourceOrder()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { cyc.addToCycle(bas2, x => x.notSeenRecently(2), x => { if (ready) { dial(camilla, \"[[translation]]\"); } }).addToCycle(bas3, x => x.notSeenRecently(3), x => { timestamp = DateTime.Now; }); }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { cyc.addToCycle(bas2, x => x.notSeenRecently(2), x => { if (ready) { dial(partner, \"[[translation]]\"); } }).addToCycle(bas3, x => x.notSeenRecently(3), x => { timestamp = DateTime.Now; }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
         Assert.True(result.Text.IndexOf("add cyc bas2", StringComparison.Ordinal) < result.Text.IndexOf("add cyc bas3", StringComparison.Ordinal), result.Text);
         Assert.Contains("[[translation]]", result.Text, StringComparison.Ordinal);
@@ -279,10 +279,10 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void LocalFunctionIsLiftedToTopLevelDef()
     {
-        const string source = "class W { void beforeRoomChangeManual() { double tempoPerProssimoZauroz() { return 5; } if (tempoPerProssimoZauroz() > 0) { foo(); } } }";
+        const string source = "class W { void beforeRoomChangeManual() { double timeUntilSampleEvent() { return 5; } if (timeUntilSampleEvent() > 0) { foo(); } } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true, "beforeRoomChangeManual");
-        Assert.Contains("def tempoPerProssimoZauroz ret double:", result.Text, StringComparison.Ordinal);
-        Assert.Contains("if ((tempoPerProssimoZauroz) > 0):", result.Text, StringComparison.Ordinal);
+        Assert.Contains("def timeUntilSampleEvent ret double:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("if ((timeUntilSampleEvent) > 0):", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("LocalFunctionStatement", StringComparison.Ordinal));
     }
 
@@ -299,7 +299,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void AfterActionExecutedRemainsPartialUntilItHasASemanticVerifier()
     {
-        const string source = "class W { void afterActionExecutedCSharp() { dial(camilla, \"Test\"); } }";
+        const string source = "class W { void afterActionExecutedCSharp() { dial(partner, \"Test\"); } }";
         var result = CSharpToSegTranspiler.Transpile("after-action.cs", source, true);
 
         var unit = Assert.Single(result.Units, x => x.Id == "afterActionExecutedCSharp");
@@ -310,7 +310,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void BeforeRoomChangeUsesItsRealSemanticVerifier()
     {
-        const string source = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { dial(camilla, \"Test\"); } }";
+        const string source = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { dial(partner, \"Test\"); } }";
         var result = CSharpToSegTranspiler.Transpile("before-room.cs", source, true, "beforeRoomChangeManual");
 
         var unit = Assert.Single(result.Units, x => x.Id == "beforeRoomChangeManual");
@@ -331,9 +331,9 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void DialogueFormattingRemovesOnlyDialogueQuotes()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { dial(olivia, \"Oh, certo![[right, right.]]\"); }); } }");
-        Assert.Contains("olivia: Oh, certo![[right, right.]]", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("olivia: \"", result.Text, StringComparison.Ordinal);
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { dial(player, \"Oh, certo![[right, right.]]\"); }); } }");
+        Assert.Contains("player: Oh, certo![[right, right.]]", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("player: \"", result.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -348,16 +348,16 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void ThisExpressionIsEmittedAsCurrentInstance()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { if (!CycleMemory.wouldSaySomethingNewAndImportant(cyc2, this, cidPresentatoStrilloneMag)) { foo(); } }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { if (!CycleMemory.wouldSaySomethingNewAndImportant(cyc2, this, cidSampleAnnouncement)) { foo(); } }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
-        Assert.Contains("CycleMemory.wouldSaySomethingNewAndImportant cyc2 this cidPresentatoStrilloneMag", result.Text, StringComparison.Ordinal);
+        Assert.Contains("CycleMemory.wouldSaySomethingNewAndImportant cyc2 this cidSampleAnnouncement", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("ThisExpression", StringComparison.Ordinal));
     }
 
     [Fact]
     public void LayoutUsesFourSpaceIndentationAndOneBlankLineBeforeEveryDialogue()
     {
-        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { if (a && b && c) { foo(); dial(olivia, \"Uno\"); dial(camilla, \"Due\"); dial(olivia, \"Tre\"); } }); } }";
+        const string source = "class W { void M() { addRoomChangedHandler(roomA, e => { if (a && b && c) { foo(); dial(player, \"Uno\"); dial(partner, \"Due\"); dial(player, \"Tre\"); } }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         var lines = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         foreach (var line in lines.Where(x => x.Trim().Length != 0))
@@ -376,7 +376,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void StructuralContinuationIndentationIsAlwaysFourSpaces()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, isPossibleNow: () => first && second && third, handler: e => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => first && second && third, x => { using (namedCutScene(ncs, roomA)) { if (first && second && third) { dial(olivia, \"Ciao\"); } } }); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, isPossibleNow: () => first && second && third, handler: e => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => first && second && third, x => { using (namedCutScene(ncs, roomA)) { if (first && second && third) { dial(player, \"Ciao\"); } } }); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source, true);
         foreach (var line in result.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(x => x.Trim().Length != 0))
             Assert.Equal(0, line.TakeWhile(char.IsWhiteSpace).Count() % 4);
@@ -539,7 +539,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "worldObjects.cs"), "class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = translatable(\"A title\") }; }");
             var sourcePath = Path.Combine(directory, "handlers.cs");
-            var result = CSharpToSegTranspiler.Transpile(sourcePath, "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }");
+            var result = CSharpToSegTranspiler.Transpile(sourcePath, "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }");
             Assert.Contains("named-cutscene ncs \"A title\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
         }
@@ -555,7 +555,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "worldObjects.cs"), "class W { NamedCutSceneId ncs = new NamedCutSceneId { serId = \"ncsId\", titleUntranslated = \"Correct title\".translatable() }; }");
             var sourcePath = Path.Combine(directory, "handlers.cs");
-            var result = CSharpToSegTranspiler.Transpile(sourcePath, "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }", true);
+            var result = CSharpToSegTranspiler.Transpile(sourcePath, "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }", true);
             Assert.Contains("named-cutscene ncs \"Correct title\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("named-cutscene ncs \"ncsId\"", result.Text, StringComparison.Ordinal);
         }
@@ -573,7 +573,7 @@ public sealed class CSharpToSegTranspilerTests
                 "class W { public NamedCutSceneId Ncs { get; set; } = new() { titleUntranslated = \"Property title[[p]]\".translatable() }; }");
             var sourcePath = Path.Combine(directory, "handlers.cs");
             var result = CSharpToSegTranspiler.Transpile(sourcePath,
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(Ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(Ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains("named-cutscene Ncs \"Property title[[p]]\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -591,7 +591,7 @@ public sealed class CSharpToSegTranspilerTests
             File.WriteAllText(Path.Combine(directory, "worldObjects.cs"),
                 "class W { NamedCutSceneId ncs = new() { titleUntranslated = GetTitle() }; }");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
             Assert.Contains("C2SEG-MANUAL", result.Text, StringComparison.Ordinal);
@@ -611,7 +611,7 @@ public sealed class CSharpToSegTranspilerTests
             File.WriteAllText(Path.Combine(directory, "objects.cs"),
                 "partial class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = \"Indexed title\".translatable() }; }");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "partial class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "partial class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains("named-cutscene ncs \"Indexed title\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -628,7 +628,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "objects.cs"),
                 "partial class W { NamedCutSceneId ncs = new() { titleUntranslated = \"Cycle title\".translatable() }; }");
-            var source = "partial class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(cid, x => true, x => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); }); } }";
+            var source = "partial class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(cid, x => true, x => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); }); } }";
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"), source, true, null, "game", directory);
             Assert.Contains("named-cutscene ncs \"Cycle title\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -645,7 +645,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "objects.cs"),
                 "partial class W { NamedCutSceneId ncs = new() { titleUntranslated = \"Assigned cycle title\".translatable() }; }");
-            var source = "partial class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(cid, x => true, x => { }); cyc = cyc.addToCycle(cid2, x => true, x => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); }); } }";
+            var source = "partial class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(cid, x => true, x => { }); cyc = cyc.addToCycle(cid2, x => true, x => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); }); } }";
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"), source, true, null, "game", directory);
             Assert.Contains("named-cutscene ncs \"Assigned cycle title\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -664,7 +664,7 @@ public sealed class CSharpToSegTranspilerTests
             File.WriteAllText(Path.Combine(nested, "objects.cs"),
                 "class W { NamedCutSceneId nestedNcs = new() { titleUntranslated = \"Nested title\".translatable() }; }");
             var sourcePath = Path.Combine(directory, "handlers.cs");
-            const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(nestedNcs, roomA)) { dial(camilla, \"A\"); } }); } }";
+            const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(nestedNcs, roomA)) { dial(partner, \"A\"); } }); } }";
 
             var topOnly = CSharpToSegTranspiler.Transpile(sourcePath, source, true);
             Assert.Contains(topOnly.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -685,7 +685,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "objects.seg"), "world game\ndef existing:\n    named-cutscene ncsFromSeg \"SEG title[[x]]\" roomA:\n    end\nend\n");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncsFromSeg, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncsFromSeg, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains("named-cutscene ncsFromSeg \"SEG title[[x]]\" roomA", result.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
@@ -703,7 +703,7 @@ public sealed class CSharpToSegTranspilerTests
             File.WriteAllText(Path.Combine(directory, "objects.cs"), "class W { NamedCutSceneId ncs = new() { titleUntranslated = \"Same title\".translatable() }; }");
             File.WriteAllText(Path.Combine(directory, "objects.seg"), "world game\ndef existing:\n    named-cutscene ncs \"Same title\" roomA:\n    end\nend\n");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("title conflict", StringComparison.Ordinal));
             Assert.Contains("named-cutscene ncs \"Same title\" roomA", result.Text, StringComparison.Ordinal);
@@ -720,7 +720,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             File.WriteAllText(Path.Combine(directory, "objects.cs"), "class W { NamedCutSceneId ncs = new() { serId = \"ncs\" }; }");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains(result.Diagnostics, x => x.Reason.Contains("has no resolvable title", StringComparison.Ordinal));
         }
@@ -737,7 +737,7 @@ public sealed class CSharpToSegTranspilerTests
             File.WriteAllText(Path.Combine(directory, "objects.cs"), "class W { NamedCutSceneId ncs = new() { titleUntranslated = \"CSharp title\".translatable() }; }");
             File.WriteAllText(Path.Combine(directory, "objects.seg"), "world game\ndef existing:\n    named-cutscene ncs \"SEG title\" roomA:\n    end\nend\n");
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
-                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(camilla, \"A\"); } }); } }",
+                "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
             Assert.Contains(result.Diagnostics, x => x.Reason.Contains("title conflict", StringComparison.Ordinal));
         }
@@ -784,7 +784,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void AfterActionExecutedLifecycleIsSemanticallyCertified()
     {
-        const string source = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { if (actionContext.IsMove) { dial(camilla, \"Test\"); } } }";
+        const string source = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { if (actionContext.IsMove) { dial(partner, \"Test\"); } } }";
         var result = CSharpToSegTranspiler.Transpile("after-action.cs", source, true);
 
         var unit = Assert.Single(result.Units, x => x.Id == "after_action_executed");
@@ -805,7 +805,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void CycleAndNamedCutsceneAreEmittedStructurally()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { using (namedCutScene(ncs, roomA, objA)) { dial(camilla, \"Hello\"); } }).addToCycle(bb6, x => x.notSeenRecently(20), x => { }); execNextInCycle(cyc); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { var cyc = startCycle(bb5, Importance.Important, Repeat.OnlyOnce, x => x.notSeenRecently(30), x => { using (namedCutScene(ncs, roomA, objA)) { dial(partner, \"Hello\"); } }).addToCycle(bb6, x => x.notSeenRecently(20), x => { }); execNextInCycle(cyc); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Contains("add cyc bb5 important once", result.Text, StringComparison.Ordinal);
         Assert.Contains("add cyc bb6", result.Text, StringComparison.Ordinal);
@@ -862,7 +862,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void UnitDiagnosticsDoNotLeakFromLaterHandler()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { dial(camilla, \"A\"); }); addHandlerUseHere(b, handler: i => { while (true) { } }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { dial(partner, \"A\"); }); addHandlerUseHere(b, handler: i => { while (true) { } }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Equal(MigrationUnitStatus.Translated, result.Units.Single(x => x.Id == "use-here:a").Status);
         Assert.Equal(MigrationUnitStatus.Unsupported, result.Units.Single(x => x.Id == "use-here:b").Status);
@@ -871,7 +871,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void UnitDiagnosticsDoNotLeakFromEarlierHandler()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { while (true) { } }); addHandlerUseHere(b, handler: i => { dial(camilla, \"B\"); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { while (true) { } }); addHandlerUseHere(b, handler: i => { dial(partner, \"B\"); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Equal(MigrationUnitStatus.Unsupported, result.Units.Single(x => x.Id == "use-here:a").Status);
         Assert.Equal(MigrationUnitStatus.Translated, result.Units.Single(x => x.Id == "use-here:b").Status);
@@ -880,7 +880,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void UnresolvedNamedCutsceneAffectsOnlyItsUnit()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(missingId, roomA)) { dial(camilla, \"A\"); } }); addHandlerUseHere(b, handler: i => { dial(camilla, \"B\"); }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(missingId, roomA)) { dial(partner, \"A\"); } }); addHandlerUseHere(b, handler: i => { dial(partner, \"B\"); }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Equal(MigrationUnitStatus.Unsupported, result.Units.Single(x => x.Id == "use-here:a").Status);
         Assert.Equal(MigrationUnitStatus.Translated, result.Units.Single(x => x.Id == "use-here:b").Status);
@@ -889,7 +889,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void DuplicateCommentsArePreservedWithCardinality()
     {
-        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { // same\n dial(camilla, \"A\"); // same\n }); } }";
+        const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { // same\n dial(partner, \"A\"); // same\n }); } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Equal(2, result.Text.Split("same", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.StartsWith("comment was not preserved:", StringComparison.Ordinal));
@@ -1051,7 +1051,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             var input = Path.Combine(directory.FullName, "world.cs");
             File.WriteAllText(Path.Combine(directory.FullName, "base.cs"), "class Base { public virtual void after_action_executed(object cs, object actionContext) { } }");
-            const string source = "class W : Base { public override void after_action_executed(object cs, object actionContext) { dial(camilla, \"Test\"); } }";
+            const string source = "class W : Base { public override void after_action_executed(object cs, object actionContext) { dial(partner, \"Test\"); } }";
 
             var result = CSharpToSegTranspiler.Transpile(input, source, emitPartial: true, methodName: null, worldId: "game", contextRoot: directory.FullName);
 
@@ -1096,7 +1096,7 @@ public sealed class CSharpToSegTranspilerTests
         {
             var input = Path.Combine(directory.FullName, "helpers.cs");
             var sibling = Path.Combine(directory.FullName, "sibling.cs");
-            File.WriteAllText(sibling, "class W { private void Reset() { camilla.Aspect = 1; } }");
+            File.WriteAllText(sibling, "class W { private void Reset() { partner.Aspect = 1; } }");
             var source = "class W { private void Use() { Reset(); } }";
 
             var result = CSharpToSegTranspiler.Transpile(input, source, emitPartial: true, methodName: null, worldId: "game", contextRoot: directory.FullName);
@@ -1280,22 +1280,22 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void StartGameMapsToLifecycleAndKeepsNamedCutsceneHelperAsDef()
     {
-        const string source = "class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = \"Intro\" }; public override void startGameCutScene() { using (namedCutScene(ncs, roomA, mamma)) { scenaIntro(); } } private void scenaIntro() { narText(\"intro\"); } }";
+        const string source = "class W { NamedCutSceneId ncs = new NamedCutSceneId { titleUntranslated = \"Intro\" }; public override void startGameCutScene() { using (namedCutScene(ncs, roomA, mamma)) { sampleIntro(); } } private void sampleIntro() { narText(\"intro\"); } }";
         var result = CSharpToSegTranspiler.Transpile("start-game.cs", source);
 
         Assert.Contains("start-game:", result.Text, StringComparison.Ordinal);
         Assert.Contains("named-cutscene ncs", result.Text, StringComparison.Ordinal);
-        Assert.Contains("def scenaIntro", result.Text, StringComparison.Ordinal);
+        Assert.Contains("def sampleIntro", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Units, x => x.Status == MigrationUnitStatus.Unsupported);
     }
 
     [Fact]
     public void CountPredicateUsesComprehensionWithoutEmittingLambdaSyntax()
     {
-        const string source = "class W { private int CountThings() { var things = denteDoro.and(lacrimeInv).and(nichelFuoriCorso); return things.Count(o => olivia.hasObject(o)); } }";
+        const string source = "class W { private int CountThings() { var things = sampleCoin.and(sampleRibbon).and(sampleButton); return things.Count(o => player.hasObject(o)); } }";
         var result = CSharpToSegTranspiler.Transpile("count.cs", source);
 
-        Assert.Contains("[from things o where (olivia.hasObject o) select o].Count", result.Text, StringComparison.Ordinal);
+        Assert.Contains("[from things o where (player.hasObject o) select o].Count", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("=>", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Units, x => x.Status == MigrationUnitStatus.Unsupported);
     }

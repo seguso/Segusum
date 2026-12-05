@@ -21,7 +21,7 @@ public sealed class TranslationCatalogSynchronizerTests
         try
         {
             const string value = "Dialogo già tradotto spostato da C# a SEG.";
-            File.WriteAllText(Path.Combine(root, "AfterAction.seg"), $"world game\nafter-action-executed:\n    olivia: {value}\nend\n");
+            File.WriteAllText(Path.Combine(root, "AfterAction.seg"), $"world game\nafter-action-executed:\n    player: {value}\nend\n");
             var source = new DslSourceStringExtractor().Extract(root).Select(x => x.Value).ToArray();
             var result = new TranslationCatalogSynchronizer().Synchronize(source, Catalog((value, "Already translated", true, null)));
             var entry = Assert.Single(result.Document.Root!.Elements("str"));
@@ -279,10 +279,10 @@ public sealed class TranslationCatalogSynchronizerTests
     public void FuzzyReplacementMarksBothTransitions()
     {
         var result = new TranslationCatalogSynchronizer().Synchronize(
-            new[] { "Camilla corre nella stanza." }, Catalog(("Camilla va nella stanza.", "translated")));
+            new[] { "The guide runs to the desk." }, Catalog(("The guide walks to the desk.", "translated")));
         var entries = result.Document.Root!.Elements("str").ToList();
-        var current = Assert.Single(entries.Where(x => x.Attribute("orig")!.Value == "Camilla corre nella stanza."));
-        var old = Assert.Single(entries.Where(x => x.Attribute("orig")!.Value == "Camilla va nella stanza."));
+        var current = Assert.Single(entries.Where(x => x.Attribute("orig")!.Value == "The guide runs to the desk."));
+        var old = Assert.Single(entries.Where(x => x.Attribute("orig")!.Value == "The guide walks to the desk."));
         Assert.Equal("new", current.Attribute("sync-status")!.Value);
         Assert.Equal("obsolete", old.Attribute("sync-status")!.Value);
         Assert.Equal(1, result.Statistics.NewlyUntranslated);
@@ -315,11 +315,11 @@ public sealed class TranslationCatalogSynchronizerTests
     [Fact]
     public void ConsolidatesUntranslatedActiveWithTranslatedObsolete()
     {
-        var original = "Ti sconfiggeremo, Mike Stallone!";
+        var original = "Il campione e pronto!";
         var result = new TranslationCatalogSynchronizer().Synchronize(new[] { original }, DuplicateCatalog(
-            (original, "+", false), (original, "We will defeat you, Mike Stallone!", true)));
+            (original, "+", false), (original, "The sample is ready!", true)));
         var entry = Assert.Single(result.Document.Root!.Elements("str"));
-        Assert.Equal("We will defeat you, Mike Stallone!", entry.Attribute("transl")!.Value);
+        Assert.Equal("The sample is ready!", entry.Attribute("transl")!.Value);
         Assert.Null(entry.Attribute("obsolete"));
         Assert.Equal(new[] { original }, result.Statistics.ConsolidatedActiveObsoleteStrings);
         Assert.Empty(result.Statistics.ConflictingActiveObsoleteStrings);

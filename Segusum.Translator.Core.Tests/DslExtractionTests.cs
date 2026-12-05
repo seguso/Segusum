@@ -30,7 +30,7 @@ public sealed class DslExtractionTests
         Directory.CreateDirectory(root);
         try
         {
-            File.WriteAllText(Path.Combine(root, "BeforeRoomChange.seg"), "world game\nbefore-room-change:\n    camilla: Una frase nel cambio stanza.\nend\n");
+            File.WriteAllText(Path.Combine(root, "BeforeRoomChange.seg"), "world game\nbefore-room-change:\n    partner: Una frase nel cambio stanza.\nend\n");
             var values = new DslSourceStringExtractor().Extract(root).Select(x => x.Value).ToArray();
             Assert.Equal(new[] { "Una frase nel cambio stanza." }, values);
         }
@@ -43,15 +43,15 @@ public sealed class DslExtractionTests
         const string dsl = """
 world game
 def scene:
-    narRoom "La guardia vede te e Camilla che uscite dal cancello." roomCastelloDavantiGate removeIfLast:false
-    narRoom "Arrivi nel bagno di Dracula." roomBagnoDracula removeIfLast:false
+    narRoom "The guide watches you enter the sample courtyard." roomSampleEntrance removeIfLast:false
+    narRoom "You enter the storage room." roomSampleStorage removeIfLast:false
 end
 """;
         var extracted = Extract(dsl);
         Assert.Equal(new[]
         {
-            "La guardia vede te e Camilla che uscite dal cancello.",
-            "Arrivi nel bagno di Dracula."
+            "The guide watches you enter the sample courtyard.",
+            "You enter the storage room."
         }, extracted.Select(x => x.Value));
     }
 
@@ -99,9 +99,9 @@ end
 world game
 after-action-executed:
     nar: Una narrazione nell'after-action.
-    olivia: Prima battuta.
+    player: Prima battuta.
     if true:
-        camilla: Battuta nel ramo if.
+        partner: Battuta nel ramo if.
     elif false:
         nar: Narrazione nel ramo elif.
     end

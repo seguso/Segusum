@@ -53,7 +53,7 @@ public sealed class SemanticCacheTests
     [Fact]
     public void CSharpIndexesAreBuiltOncePerCompilationAndWorld()
     {
-        var compilation = CreateCompilation("using Seg; namespace Demo { public class Pinco : WorldBase { public Pinco() : base(\"game\") { } public Character olivia = null!; } }");
+        var compilation = CreateCompilation("using Seg; namespace Demo { public class Pinco : WorldBase { public Pinco() : base(\"game\") { } public Character player = null!; } }");
         var world = compilation.GetTypeByMetadataName("Demo.Pinco")!;
         var indexes = new CSharpSemanticIndexCache(compilation);
 

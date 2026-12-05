@@ -9,9 +9,9 @@ public sealed class DslRawStringExtractionTests
     {
         const string dsl = """
 world game
-use camilla here:
-    camilla: "Quoted"
-    camilla: Raw dialogue
+use partner here:
+    partner: "Quoted"
+    partner: Raw dialogue
     nar: Raw narration
     nar-room: Raw room narration
 end
@@ -26,9 +26,9 @@ end
     {
         const string dsl = """
 world game
-use camilla here:
+use partner here:
     nar: First raw
-    camilla: "Second quoted"
+    partner: "Second quoted"
     nar-room: Third raw
 end
 """;
@@ -41,7 +41,7 @@ end
     [Fact]
     public void ExtractsNarrativeTextFromNamedCutsceneNarImgAndIgnoresPathAndId()
     {
-        const string dsl = "world game\nuse camilla here:\n    named-cutscene ncsTest \"Titolo\" curRoom thing:\n        nar-img \"img/test.png\" size medium show-in-text: Immagine narrativa\n        nar: Dopo\n    end\nend\n";
+        const string dsl = "world game\nuse partner here:\n    named-cutscene ncsTest \"Titolo\" curRoom thing:\n        nar-img \"img/test.png\" size medium show-in-text: Immagine narrativa\n        nar: Dopo\n    end\nend\n";
         var extracted = Extract(dsl);
         Assert.Equal(new[] { "Titolo", "Immagine narrativa", "Dopo" }, extracted.Select(x => x.Value));
         Assert.DoesNotContain(extracted, x => x.Value.Contains("img/test.png", StringComparison.Ordinal));
@@ -51,7 +51,7 @@ end
     [Fact]
     public void ExtractsNamedCutsceneTitleButNotItsIdOrRuntimeArguments()
     {
-        const string dsl = "world game\nuse camilla here:\n    named-cutscene ncsTest \"Titolo della cutscene\" curRoom thing:\n        nar: Corpo\n    end\nend\n";
+        const string dsl = "world game\nuse partner here:\n    named-cutscene ncsTest \"Titolo della cutscene\" curRoom thing:\n        nar: Corpo\n    end\nend\n";
         var extracted = Extract(dsl);
         Assert.Equal(new[] { "Titolo della cutscene", "Corpo" }, extracted.Select(x => x.Value));
         Assert.DoesNotContain(extracted, x => x.Value is "ncsTest" or "curRoom" or "thing");
@@ -60,10 +60,10 @@ end
     [Fact]
     public void ExtractsParameterizedDialogueTextButNotInstaExpression()
     {
-        const string dsl = "world game\nuse camilla here:\n    camilla: \"{1}, ciao!\" insta: nomeZioOMago\nend\n";
+        const string dsl = "world game\nuse partner here:\n    partner: \"{1}, ciao!\" insta: sampleName\nend\n";
         var extracted = Extract(dsl);
         Assert.Equal(new[] { "{1}, ciao!" }, extracted.Select(x => x.Value));
-        Assert.DoesNotContain(extracted, x => x.Value.Contains("nomeZioOMago", StringComparison.Ordinal));
+        Assert.DoesNotContain(extracted, x => x.Value.Contains("sampleName", StringComparison.Ordinal));
     }
 
     private static IReadOnlyList<SourceString> Extract(string dsl)

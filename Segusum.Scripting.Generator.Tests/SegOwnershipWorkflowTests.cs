@@ -18,7 +18,7 @@ public sealed class SegOwnershipWorkflowTests
             var seg = Path.Combine(root, "OnRoomChanged.seg");
             File.WriteAllText(history, """
                 using Seg;
-                namespace WebApiLitGir;
+                namespace ExampleConsumer;
                 public partial class World : WorldBase
                 {
                     private CycleElemId ownedId = new("ownedId");

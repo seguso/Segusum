@@ -16,10 +16,10 @@ public sealed class LexerSpanTests
             "first\r\nsecond\r\nthird",
             "\tindented",
             "\"string literal\"",
-            "mike: Dialogue text",
-            "e.canChangeRoom = false\nltVistoZauroz = DateTime.Now\nquanteVolteVistoZauroz++",
+            "nora: Dialogue text",
+            "e.canChangeRoom = false\nlastSampleTime = DateTime.Now\nsampleVisitCount++",
             "call target: value other: \"text\"",
-            "if olivia.isHere:\r\n\tif e.canChangeRoom:\r\n\t\tret true\r\n\tend\r\nend"
+            "if player.isHere:\r\n\tif e.canChangeRoom:\r\n\t\tret true\r\n\tend\r\nend"
         };
 
         foreach (var text in corpus)
@@ -37,20 +37,20 @@ public sealed class LexerSpanTests
     [Fact]
     public void LexerSpansPreserveImportantTokenPositions()
     {
-        var text = "\tfoo\r\n\"text\"\r\nmike: Dialogue\r\ne.canChangeRoom = false\r\nltVistoZauroz = DateTime.Now\r\nquanteVolteVistoZauroz++";
+        var text = "\tfoo\r\n\"text\"\r\nnora: Dialogue\r\ne.canChangeRoom = false\r\nlastSampleTime = DateTime.Now\r\nsampleVisitCount++";
         var tokens = DslLexer.Lex(new DslSource("positions.seg", text), new List<DslDiagnostic>());
 
         var foo = tokens.Single(x => x.Text == "foo");
         Assert.Equal((1, 2), (foo.Span.Line, foo.Span.Column));
         var literal = tokens.Single(x => x.Text == "\"text\"");
         Assert.Equal((2, 1), (literal.Span.Line, literal.Span.Column));
-        var speaker = tokens.Single(x => x.Text == "mike");
+        var speaker = tokens.Single(x => x.Text == "nora");
         Assert.Equal((3, 1), (speaker.Span.Line, speaker.Span.Column));
         var member = tokens.Single(x => x.Text == "canChangeRoom");
         Assert.Equal((4, 3), (member.Span.Line, member.Span.Column));
-        var assignment = tokens.Single(x => x.Text == "ltVistoZauroz");
+        var assignment = tokens.Single(x => x.Text == "lastSampleTime");
         Assert.Equal((5, 1), (assignment.Span.Line, assignment.Span.Column));
-        var increment = tokens.Single(x => x.Text == "quanteVolteVistoZauroz");
+        var increment = tokens.Single(x => x.Text == "sampleVisitCount");
         Assert.Equal((6, 1), (increment.Span.Line, increment.Span.Column));
     }
 }

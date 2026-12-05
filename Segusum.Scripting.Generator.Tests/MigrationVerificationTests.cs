@@ -36,10 +36,10 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void CycleLambdaParameterRenameIsIgnoredButOrderIsNot()
     {
-        const string first = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(camilla, \"First\"); }); } }";
-        const string second = "class W { void M() { startCycle(bb5, lastTime => lastTime.notSeenRecently(30), x => { dial(camilla, \"First\"); }); } }";
+        const string first = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
+        const string second = "class W { void M() { startCycle(bb5, lastTime => lastTime.notSeenRecently(30), x => { dial(partner, \"First\"); }); } }";
         Assert.Equal(MigrationVerifier.ExtractCSharpCycles("a.cs", first)[0].Predicate, MigrationVerifier.ExtractCSharpCycles("b.cs", second)[0].Predicate);
-        const string reordered = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(camilla, \"Changed\"); }); } }";
+        const string reordered = "class W { void M() { startCycle(bb5, x => x.notSeenRecently(30), x => { dial(partner, \"Changed\"); }); } }";
         Assert.NotEqual(MigrationVerifier.ExtractCSharpCycles("a.cs", first)[0].BodyEffects, MigrationVerifier.ExtractCSharpCycles("c.cs", reordered)[0].BodyEffects);
     }
 
@@ -93,8 +93,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void GameplayVerifierNormalizesEquivalentIfAndElseIfConditions()
     {
-        const string csharp = "class W { void afterActionExecutedCSharp() { if (objectiveIsCurrent(puX) && !olivia.hasObject(obj)) { foo(obj); } else if (ready || !blocked) { bar(); } } }";
-        const string dsl = "world game\nafter-action-executed:\n    if ((objectiveIsCurrent puX) and not (olivia.hasObject obj)):\n        foo obj\n    elif (ready or not blocked):\n        bar ()\n    end\nend\n";
+        const string csharp = "class W { void afterActionExecutedCSharp() { if (objectiveIsCurrent(puX) && !player.hasObject(obj)) { foo(obj); } else if (ready || !blocked) { bar(); } } }";
+        const string dsl = "world game\nafter-action-executed:\n    if ((objectiveIsCurrent puX) and not (player.hasObject obj)):\n        foo obj\n    elif (ready or not blocked):\n        bar ()\n    end\nend\n";
         var report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", csharp, "afterActionExecutedCSharp", new DslSource("current.seg", dsl));
         Assert.True(report.IsClean, report.ToText());
         Assert.Equal(new[] { "if", "else-if" }, report.CSharpBranches.Select(x => x.Kind));
@@ -104,8 +104,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void AfterActionExecutedVerifierAcceptsEquivalentLifecycleBody()
     {
-        const string csharp = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { if (actionContext.IsMove) { dial(camilla, \"Test\"); } } }";
-        const string dsl = "world game\nafter-action-executed:\n    if actionContext.IsMove:\n        camilla: Test\n    end\nend\n";
+        const string csharp = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { if (actionContext.IsMove) { dial(partner, \"Test\"); } } }";
+        const string dsl = "world game\nafter-action-executed:\n    if actionContext.IsMove:\n        partner: Test\n    end\nend\n";
         var tree = CSharpSyntaxTree.ParseText(csharp, path: "after-action.cs");
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var check = MigrationVerifier.CompareAfterActionExecuted(method, new DslSource("current.seg", dsl));
@@ -115,8 +115,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void AfterActionExecutedVerifierRejectsChangedLifecycleEffects()
     {
-        const string csharp = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { dial(camilla, \"Test\"); } }";
-        const string dsl = "world game\nafter-action-executed:\n    olivia: Test\nend\n";
+        const string csharp = "class W { void after_action_executed(CutScene cs, ActionContext actionContext) { dial(partner, \"Test\"); } }";
+        const string dsl = "world game\nafter-action-executed:\n    player: Test\nend\n";
         var tree = CSharpSyntaxTree.ParseText(csharp, path: "after-action.cs");
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var check = MigrationVerifier.CompareAfterActionExecuted(method, new DslSource("current.seg", dsl));
@@ -160,8 +160,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void GameplayVerifierInventoriesAssignmentsIncrementsCallsAndStrings()
     {
-        const string csharp = "class W { void M() { if (ready) { value = DateTime.Now; count++; dial(olivia, \"Ciao\"); narText(\"Narr\"); } } }";
-        const string dsl = "world game\nafter-action-executed:\n    if ready:\n        value = DateTime.Now\n        count++\n        olivia: Ciao\n        narText \"Narr\"\n    end\nend\n";
+        const string csharp = "class W { void M() { if (ready) { value = DateTime.Now; count++; dial(player, \"Ciao\"); narText(\"Narr\"); } } }";
+        const string dsl = "world game\nafter-action-executed:\n    if ready:\n        value = DateTime.Now\n        count++\n        player: Ciao\n        narText \"Narr\"\n    end\nend\n";
         var report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", csharp, "M", new DslSource("current.seg", dsl));
         Assert.True(report.IsClean, report.ToText());
         Assert.Contains(report.CSharpEffects, x => x.Kind == "assign");
@@ -173,8 +173,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void GameplayVerifierRecognizesMemberCallAndPickupEffects()
     {
-        const string csharp = "class W { void M() { if (ready) { olivia.pickUp(obj); olivia.putInRoom(room); } } }";
-        const string dsl = "world game\nafter-action-executed:\n    if ready:\n        olivia.pickUp obj\n        olivia.putInRoom room\n    end\nend\n";
+        const string csharp = "class W { void M() { if (ready) { player.pickUp(obj); player.putInRoom(room); } } }";
+        const string dsl = "world game\nafter-action-executed:\n    if ready:\n        player.pickUp obj\n        player.putInRoom room\n    end\nend\n";
         var report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", csharp, "M", new DslSource("current.seg", dsl));
         Assert.True(report.IsClean, report.ToText());
         Assert.Contains(report.DslEffects, x => x.Kind == "pickUp");
@@ -297,8 +297,8 @@ public sealed class MigrationVerificationTests
             new DslSource("current.seg", "world game\nafter-action-executed:\n    if A:\n        foo ()\n    end\nend\n"));
         Assert.Contains(report.Findings, x => x.Kind == MigrationFindingKind.MissingSideEffect);
 
-        report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", "class W { void M() { if (A) { olivia.Aspect += 1; } } }", "M",
-            new DslSource("current.seg", "world game\nafter-action-executed:\n    if A:\n        olivia.Aspect = 1\n    end\nend\n"));
+        report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", "class W { void M() { if (A) { player.Aspect += 1; } } }", "M",
+            new DslSource("current.seg", "world game\nafter-action-executed:\n    if A:\n        player.Aspect = 1\n    end\nend\n"));
         Assert.Contains(report.Findings, x => x.Status == MigrationMatchStatus.ChangedCandidate);
     }
 
@@ -344,10 +344,10 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void HandlerRegistrationMapsTextInputMutationAndDetectsValueChange()
     {
-        const string csharp = "class W { void C() { addHandlerUseHere(item, handler: e => { e.textInputToShow = tiCustode; }); } }";
+        const string csharp = "class W { void C() { addHandlerUseHere(item, handler: e => { e.textInputToShow = sampleTextInput; }); } }";
         var clean = MigrationVerifier.CompareRegistration(
             MigrationVerifier.ExtractCSharpRegistrations("x.cs", csharp)[0],
-            MigrationVerifier.ExtractDslRegistrations(new DslSource("x.seg", "world game\nuse item here:\n    text-input tiCustode\nend\n"))[0]);
+            MigrationVerifier.ExtractDslRegistrations(new DslSource("x.seg", "world game\nuse item here:\n    text-input sampleTextInput\nend\n"))[0]);
         Assert.Equal(EquivalenceStatus.Pass, clean.Overall);
         var changed = MigrationVerifier.CompareRegistration(
             MigrationVerifier.ExtractCSharpRegistrations("x.cs", csharp)[0],
@@ -370,31 +370,23 @@ public sealed class MigrationVerificationTests
             Assert.Single(MigrationVerifier.ExtractDslRegistrations(new DslSource("x.seg", dsl))));
 
     [Fact]
-    public void GameplayVerifierSmokeTestsTheAfterActionBaselineAgainstCurrentLitgirSeg()
+    public void GameplayVerifierSmokeTestsSyntheticAfterActionLifecycle()
     {
-        var segusumRoot = FindAncestorWithDirectory(AppContext.BaseDirectory, "Segusum");
-        var litgirRoot = segusumRoot is null ? null : Path.Combine(Directory.GetParent(segusumRoot)!.FullName, "litgir");
-        if (litgirRoot is null || !Directory.Exists(litgirRoot)) return;
-
-        var baseline = GitShow(litgirRoot, "cc193814258f564b4a00c3ab8f3c7bb77379713a", "WebApiLitGir/worldAfterActionExecuted.cs");
-        var segPath = Path.Combine(litgirRoot, "WebApiLitGir", "Gameplay", "AfterActionExecuted.seg");
-        var report = GameplayMigrationVerifier.VerifyCSharpToDsl("WebApiLitGir/worldAfterActionExecuted.cs", baseline,
-            "afterActionExecutedCSharp", new DslSource("WebApiLitGir/Gameplay/AfterActionExecuted.seg", File.ReadAllText(segPath)),
-            options: new MigrationVerificationOptions(x => x.SourceLine < 640));
-        Console.WriteLine("REAL AFTER-ACTION MIGRATION REPORT\n" + report.ToText());
-
-        var butler = report.CSharpBranches.FirstOrDefault(x => x.Condition?.Contains("capisciQualcosaDiImportanteSulMaggiordomo", StringComparison.Ordinal) == true);
-        Assert.NotNull(butler);
-        Assert.Contains(report.DslBranches, x => x.Condition?.Contains("capisciQualcosaDiImportanteSulMaggiordomo", StringComparison.Ordinal) == true);
-        Assert.DoesNotContain(report.Findings, x => x.Kind == MigrationFindingKind.MissingBranch && x.CSharpSourceLine == butler!.SourceLine);
+        const string csharp = "class W { void afterActionExecutedCSharp() { if (sampleFlag) { count++; } } }";
+        const string seg = "world game\nafter-action-executed:\n    if sampleFlag:\n        count++\n    end\nend\n";
+        var report = GameplayMigrationVerifier.VerifyCSharpToDsl("baseline.cs", csharp,
+            "afterActionExecutedCSharp", new DslSource("example.seg", seg));
+        Assert.Contains(report.CSharpBranches, x => x.Condition?.Contains("sampleFlag", StringComparison.Ordinal) == true);
+        Assert.Contains(report.DslBranches, x => x.Condition?.Contains("sampleFlag", StringComparison.Ordinal) == true);
+        Assert.DoesNotContain(report.Findings, x => x.Kind == MigrationFindingKind.MissingBranch);
     }
 
     [Fact]
-    public void RegistrationAndStringsMatchForTheMigratedMareShape()
+    public void RegistrationAndStringsMatchForTheSyntheticBridgeShape()
     {
-        const string csharp = "void Configure() { addHandlerUseFor(mareSpiaggia, puTrovareDente2, e => { if (mareVerde.is_in_world()) { nuotano(); } else { considerano(); } }); }";
+        const string csharp = "void Configure() { addHandlerUseFor(sampleBridge, goalCrossBridge, e => { if (sampleSign.is_in_world()) { crossBridge(); } else { inspectSign(); } }); }";
         var csharpRegistration = Assert.Single(MigrationVerifier.ExtractCSharpRegistrations("worldActionHandlers.cs", csharp));
-        var dsl = new DslSource("Gameplay/Mare.seg", "world game\nuse mareSpiaggia for puTrovareDente2:\n    if mareVerde.is_in_world:\n        nuotano ()\n    else:\n        considerano ()\n    end\nend\n");
+        var dsl = new DslSource("Gameplay/Bridge.seg", "world game\nuse sampleBridge for goalCrossBridge:\n    if sampleSign.is_in_world:\n        crossBridge ()\n    else:\n        inspectSign ()\n    end\nend\n");
         var dslRegistration = Assert.Single(MigrationVerifier.ExtractDslRegistrations(dsl));
         var result = MigrationVerifier.CompareRegistration(csharpRegistration, dslRegistration);
 
@@ -405,14 +397,14 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void RegistrationVerifierFailsOnWrongOperandAndString()
     {
-        var csharp = Assert.Single(MigrationVerifier.ExtractCSharpRegistrations("handlers.cs", "void Configure() { addHandlerUseFor(mareVerde, objective, e => { dial(camilla, \"Ciao\"); }); }"));
-        var dsl = Assert.Single(MigrationVerifier.ExtractDslRegistrations(new DslSource("handlers.seg", "world game\nuse mareSpiaggia for objective:\n    camilla: Ciao diverso\nend\n")));
+        var csharp = Assert.Single(MigrationVerifier.ExtractCSharpRegistrations("handlers.cs", "void Configure() { addHandlerUseFor(sampleSign, objective, e => { dial(partner, \"Ciao\"); }); }"));
+        var dsl = Assert.Single(MigrationVerifier.ExtractDslRegistrations(new DslSource("handlers.seg", "world game\nuse sampleBridge for objective:\n    partner: Ciao diverso\nend\n")));
         var result = MigrationVerifier.CompareRegistration(csharp, dsl);
 
         Assert.Equal(EquivalenceStatus.Fail, result.Overall);
         Assert.Contains(result.Checks, x => x.Name == "first operand" && x.Status == EquivalenceStatus.Fail);
         Assert.Contains(result.Checks, x => x.Name == "phrase" && x.Status == EquivalenceStatus.Pass);
-        var strings = MigrationVerifier.CompareStrings(new[] { "Ciao" }, MigrationVerifier.ExtractDslStrings(new DslSource("handlers.seg", "world game\nuse mareSpiaggia for objective:\n    camilla: Ciao diverso\nend\n")));
+        var strings = MigrationVerifier.CompareStrings(new[] { "Ciao" }, MigrationVerifier.ExtractDslStrings(new DslSource("handlers.seg", "world game\nuse sampleBridge for objective:\n    partner: Ciao diverso\nend\n")));
         Assert.Equal(EquivalenceStatus.Fail, strings.Status);
     }
 
@@ -422,7 +414,7 @@ public sealed class MigrationVerificationTests
         var missing = MigrationVerifier.CompareRegistration(null, null);
         Assert.Equal(EquivalenceStatus.Inconclusive, missing.Overall);
 
-        var source = new DslSource("Gameplay/Test.seg", "world game\nuse olivia here:\n    olivia: Prima\n    nar: Seconda\n    camilla: Terza\nend\n");
+        var source = new DslSource("Gameplay/Test.seg", "world game\nuse player here:\n    player: Prima\n    nar: Seconda\n    partner: Terza\nend\n");
         Assert.Equal(new[] { "Prima", "Seconda", "Terza" }, MigrationVerifier.ExtractDslStrings(source));
     }
 
@@ -461,18 +453,18 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void RegistrationStringExtractionDoesNotDuplicateNestedDialogueCalls()
     {
-        const string csharp = "void Configure() { addRoomChangedHandler(roomA, e => { var c = startCycle(id, x => x.notSeenRecently(1), x => { dial(camilla, \"One\"); }); execNextInCycle(c); }); }";
+        const string csharp = "void Configure() { addRoomChangedHandler(roomA, e => { var c = startCycle(id, x => x.notSeenRecently(1), x => { dial(partner, \"One\"); }); execNextInCycle(c); }); }";
         var strings = MigrationVerifier.ExtractCSharpStringsForRegistration("rooms.cs", csharp, "room-changed", "roomA", null);
         Assert.Equal(new[] { "One" }, strings);
 
-        var global = MigrationVerifier.ExtractCSharpStrings("rooms.cs", "void M() { outer(inner(dial(camilla, \"Uno\"))); }");
+        var global = MigrationVerifier.ExtractCSharpStrings("rooms.cs", "void M() { outer(inner(dial(partner, \"Uno\"))); }");
         Assert.Equal(new[] { "Uno" }, global);
     }
 
     [Fact]
     public void RegistrationStringExtractionIncludesLocalHelperClosureOnce()
     {
-        const string csharp = "class W { void Configure() { addHandlerUseFor(item, objective, e => { helper(); }); } void helper() { dial(camilla, \"One\"); dial(olivia, \"Two\"); } }";
+        const string csharp = "class W { void Configure() { addHandlerUseFor(item, objective, e => { helper(); }); } void helper() { dial(partner, \"One\"); dial(player, \"Two\"); } }";
         var strings = MigrationVerifier.ExtractCSharpStringsForRegistration("handlers.cs", csharp, "use-for", "item", "objective");
         Assert.Equal(new[] { "One", "Two" }, strings);
     }
@@ -480,8 +472,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void MarkHappenedOnceMatchesDomainRefCall()
     {
-        const string csharp = "void Configure() { setIfNeverHappened(ref ftDatoImodiumADracula); }";
-        const string dsl = "world game\nuse imodium here:\n    mark-happened-once ftDatoImodiumADracula\nend\n";
+        const string csharp = "void Configure() { setIfNeverHappened(ref firstUsedSampleItem); }";
+        const string dsl = "world game\nuse sampleItem here:\n    mark-happened-once firstUsedSampleItem\nend\n";
         var left = MigrationVerifier.ExtractCSharpMarkHappenedOnce("handlers.cs", csharp);
         var right = MigrationVerifier.ExtractDslMarkHappenedOnce(new DslSource("handlers.seg", dsl));
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareMarkHappenedOnce(left, right).Status);
@@ -492,8 +484,8 @@ public sealed class MigrationVerificationTests
     [InlineData("")]
     public void MarkHappenedOnceFailsWhenTargetOrStatementDiffers(string statement)
     {
-        const string csharp = "void Configure() { setIfNeverHappened(ref ftDatoImodiumADracula); }";
-        var dsl = $"world game\nuse imodium here:\n    {statement}\nend\n";
+        const string csharp = "void Configure() { setIfNeverHappened(ref firstUsedSampleItem); }";
+        var dsl = $"world game\nuse sampleItem here:\n    {statement}\nend\n";
         var left = MigrationVerifier.ExtractCSharpMarkHappenedOnce("handlers.cs", csharp);
         var right = MigrationVerifier.ExtractDslMarkHappenedOnce(new DslSource("handlers.seg", dsl));
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareMarkHappenedOnce(left, right).Status);
@@ -503,7 +495,7 @@ public sealed class MigrationVerificationTests
     public void MarkHappenedOnceFingerprintRejectsDifferentCSharpTarget()
     {
         const string csharp = "void Configure() { setIfNeverHappened(ref ftOther); }";
-        const string dsl = "world game\nuse imodium here:\n    mark-happened-once ftDatoImodiumADracula\nend\n";
+        const string dsl = "world game\nuse sampleItem here:\n    mark-happened-once firstUsedSampleItem\nend\n";
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareMarkHappenedOnce(
             MigrationVerifier.ExtractCSharpMarkHappenedOnce("handlers.cs", csharp),
             MigrationVerifier.ExtractDslMarkHappenedOnce(new DslSource("handlers.seg", dsl))).Status);
@@ -544,8 +536,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void SubmitTextInputRegistrationAndBodyStringsAreExtracted()
     {
-        const string csharp = "void Configure() { addHandlerSubmitTextInput(ti, e => { dial(olivia, \"Risposta\"); }); }";
-        const string dslText = "world game\nsubmit-text-input ti:\n    olivia: Risposta\nend\n";
+        const string csharp = "void Configure() { addHandlerSubmitTextInput(ti, e => { dial(player, \"Risposta\"); }); }";
+        const string dslText = "world game\nsubmit-text-input ti:\n    player: Risposta\nend\n";
         var csharpRegistration = Assert.Single(MigrationVerifier.ExtractCSharpRegistrations("handlers.cs", csharp));
         var dslRegistration = Assert.Single(MigrationVerifier.ExtractDslRegistrations(new DslSource("handlers.seg", dslText)));
         Assert.Equal("submit-text-input", csharpRegistration.Kind);
@@ -559,8 +551,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void ParameterizedDialoguesCompareSpeakerTextAndInstaExpression()
     {
-        const string csharp = "void Configure() { dial(olivia, \"{1}, ciao {1}!\", insta: nome()); }";
-        const string dsl = "world game\nuse olivia here:\n    olivia: \"{1}, ciao {1}!\" insta: nome\nend\n";
+        const string csharp = "void Configure() { dial(player, \"{1}, ciao {1}!\", insta: nome()); }";
+        const string dsl = "world game\nuse player here:\n    player: \"{1}, ciao {1}!\" insta: nome\nend\n";
         var left = MigrationVerifier.ExtractCSharpDialogues("handlers.cs", csharp);
         var right = MigrationVerifier.ExtractDslDialogues(new DslSource("handlers.seg", dsl));
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareDialogues(left, right).Status);
@@ -570,19 +562,19 @@ public sealed class MigrationVerificationTests
     }
 
     [Fact]
-    public void MansoMigrationKeepsExplanationAndNamedCutsceneTitle()
+    public void InstrumentMigrationKeepsExplanationAndNamedCutsceneTitle()
     {
-        const string csharp = "NamedCutSceneId ncsTrovateMansoDeZuniga = new NamedCutSceneId { serId = \"ncsTrovateMansoDeZuniga\", titleUntranslated = \"Trovate Sir Manso De Zuniga\".translatable() }; void Configure() { addHandlerUseFor(armaturaCriptaDracula, puTrovareMansoDeZuniga, exPercheRicordaLeCrociate, e => { using (namedCutScene(ncsTrovateMansoDeZuniga, curRoom, ilSantoGraal, cliffDeserto, dracula)) { dial(olivia, \"Camilla, hai notato che strana questa armatura?\"); } }); }";
-        const string dslText = "world game\nuse armaturaCriptaDracula for puTrovareMansoDeZuniga:\n    exp exPercheRicordaLeCrociate\n    named-cutscene ncsTrovateMansoDeZuniga \"Trovate Sir Manso De Zuniga\" curRoom ilSantoGraal cliffDeserto dracula:\n        olivia: Camilla, hai notato che strana questa armatura?\n    end\nend\n";
+        const string csharp = "NamedCutSceneId ncsInspectInstrument = new NamedCutSceneId { serId = \"ncsInspectInstrument\", titleUntranslated = \"Inspect the measuring instrument\".translatable() }; void Configure() { addHandlerUseFor(sampleInstrument, goalInspectInstrument, exInspectInstrument, e => { using (namedCutScene(ncsInspectInstrument, curRoom, sampleCompass, sampleLantern, villain)) { dial(player, \"Notice the dial on this instrument?\"); } }); }";
+        const string dslText = "world game\nuse sampleInstrument for goalInspectInstrument:\n    exp exInspectInstrument\n    named-cutscene ncsInspectInstrument \"Inspect the measuring instrument\" curRoom sampleCompass sampleLantern villain:\n        player: Notice the dial on this instrument?\n    end\nend\n";
 
         var csharpRegistration = Assert.Single(MigrationVerifier.ExtractCSharpRegistrations("worldActionHandlers.cs", csharp));
         var dslRegistration = Assert.Single(MigrationVerifier.ExtractDslRegistrations(new DslSource("Gameplay/ActionHandlers.seg", dslText)));
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareRegistration(csharpRegistration, dslRegistration).Overall);
 
-        var csharpStrings = MigrationVerifier.ExtractCSharpStringsForRegistration("worldActionHandlers.cs", csharp, "use-for", "armaturaCriptaDracula", "puTrovareMansoDeZuniga");
+        var csharpStrings = MigrationVerifier.ExtractCSharpStringsForRegistration("worldActionHandlers.cs", csharp, "use-for", "sampleInstrument", "goalInspectInstrument");
         var dslStrings = MigrationVerifier.ExtractDslStrings(new DslSource("Gameplay/ActionHandlers.seg", dslText));
-        Assert.Equal(new[] { "Camilla, hai notato che strana questa armatura?" }, csharpStrings);
-        Assert.Equal("Trovate Sir Manso De Zuniga", dslStrings[0]);
+        Assert.Equal(new[] { "Notice the dial on this instrument?" }, csharpStrings);
+        Assert.Equal("Inspect the measuring instrument", dslStrings[0]);
         Assert.Equal(csharpStrings, dslStrings.Skip(1));
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareStrings(csharpStrings, dslStrings.Skip(1).ToArray()).Status);
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareNamedCutscenes(
@@ -593,14 +585,14 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void BeforeRoomChangeFingerprintComparesCSharpPrefixWithDsl()
     {
-        const string csharp = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { if (to == roomCamilla) { dial(camilla, \"Vieni, Olivia!\"); } if (from == roomLibrary && to == roomMuseumOut) { setIfNeverHappened(ref ftDente); } } }";
-        const string dsl = "world game\nbefore-room-change:\n    if (to == roomCamilla):\n        camilla: Vieni, Olivia!\n    end\n    if (from == roomLibrary and to == roomMuseumOut):\n        mark-happened-once ftDente\n    end\nend\n";
+        const string csharp = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { if (to == roomWorkshop) { dial(partner, \"Come here, please!\"); } if (from == roomArchive && to == roomCourtyard) { setIfNeverHappened(ref firstSampleVisit); } } }";
+        const string dsl = "world game\nbefore-room-change:\n    if (to == roomWorkshop):\n        partner: Come here, please!\n    end\n    if (from == roomArchive and to == roomCourtyard):\n        mark-happened-once firstSampleVisit\n    end\nend\n";
         var left = Assert.Single(MigrationVerifier.ExtractCSharpBeforeRoomChange("worldBeforeRoomChange.cs", csharp));
         var right = Assert.Single(MigrationVerifier.ExtractDslBeforeRoomChange(new DslSource("BeforeRoomChange.seg", dsl)));
         var equivalent = MigrationVerifier.CompareBeforeRoomChange(left, right);
         Assert.True(equivalent.Status == EquivalenceStatus.Pass, equivalent.Detail);
 
-        var changed = new DslSource("BeforeRoomChange.seg", dsl.Replace("ftDente", "ftOther", StringComparison.Ordinal));
+        var changed = new DslSource("BeforeRoomChange.seg", dsl.Replace("firstSampleVisit", "ftOther", StringComparison.Ordinal));
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareBeforeRoomChange(left,
             Assert.Single(MigrationVerifier.ExtractDslBeforeRoomChange(changed))).Status);
     }
@@ -636,13 +628,13 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void BeforeRoomChangeFingerprintPreservesWhitespaceQuotesEscapesAndTranslations()
     {
-        const string csharp = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { dial(olivia, \"  leading and trailing  \\\"quote\\\" [[translation]]  \" ); } }";
-        const string dsl = "world game\nbefore-room-change:\n    olivia: \"  leading and trailing  \\\"quote\\\" [[translation]]  \"\nend\n";
+        const string csharp = "class W { void beforeRoomChangeManual(Room from, Room to, WalkPath segment, WalkPath path, BeforeRoomChangeInput e) { dial(player, \"  leading and trailing  \\\"quote\\\" [[translation]]  \" ); } }";
+        const string dsl = "world game\nbefore-room-change:\n    player: \"  leading and trailing  \\\"quote\\\" [[translation]]  \"\nend\n";
         var left = Assert.Single(MigrationVerifier.ExtractCSharpBeforeRoomChange("before.cs", csharp));
         var right = Assert.Single(MigrationVerifier.ExtractDslBeforeRoomChange(new DslSource("before.seg", dsl)));
         Assert.Equal(EquivalenceStatus.Pass, MigrationVerifier.CompareBeforeRoomChange(left, right).Status);
 
-        const string changed = "world game\nbefore-room-change:\n    olivia: \" leading and trailing  \\\"quote\\\" [[translation]]  \"\nend\n";
+        const string changed = "world game\nbefore-room-change:\n    player: \" leading and trailing  \\\"quote\\\" [[translation]]  \"\nend\n";
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareBeforeRoomChange(left,
             Assert.Single(MigrationVerifier.ExtractDslBeforeRoomChange(new DslSource("changed.seg", changed)))).Status);
     }
@@ -686,14 +678,14 @@ public sealed class MigrationVerificationTests
     }
 
     [Theory]
-    [InlineData("ncsSBAGLIATO \"Trovate Sir Manso De Zuniga\" curRoom ilSantoGraal cliffDeserto dracula")]
-    [InlineData("ncsTrovateMansoDeZuniga \"Titolo sbagliato\" curRoom ilSantoGraal cliffDeserto dracula")]
-    [InlineData("ncsTrovateMansoDeZuniga \"Trovate Sir Manso De Zuniga\" curRoom ilSantoGraal dracula")]
-    [InlineData("ncsTrovateMansoDeZuniga \"Trovate Sir Manso De Zuniga\" curRoom cliffDeserto ilSantoGraal dracula")]
+    [InlineData("ncsSBAGLIATO \"Inspect the measuring instrument\" curRoom sampleCompass sampleLantern villain")]
+    [InlineData("ncsInspectInstrument \"Titolo sbagliato\" curRoom sampleCompass sampleLantern villain")]
+    [InlineData("ncsInspectInstrument \"Inspect the measuring instrument\" curRoom sampleCompass villain")]
+    [InlineData("ncsInspectInstrument \"Inspect the measuring instrument\" curRoom sampleLantern sampleCompass villain")]
     public void NamedCutsceneFingerprintFailsWhenOnePartChanges(string header)
     {
-        const string csharp = "NamedCutSceneId ncsTrovateMansoDeZuniga = new NamedCutSceneId { serId = \"ncsTrovateMansoDeZuniga\", titleUntranslated = \"Trovate Sir Manso De Zuniga\".translatable() }; using (namedCutScene(ncsTrovateMansoDeZuniga, curRoom, ilSantoGraal, cliffDeserto, dracula)) { dial(olivia, \"Testo\"); }";
-        var dsl = new DslSource("changed.seg", $"world game\nuse armaturaCriptaDracula for puTrovareMansoDeZuniga:\n    named-cutscene {header}:\n        olivia: Testo\n    end\nend\n");
+        const string csharp = "NamedCutSceneId ncsInspectInstrument = new NamedCutSceneId { serId = \"ncsInspectInstrument\", titleUntranslated = \"Inspect the measuring instrument\".translatable() }; using (namedCutScene(ncsInspectInstrument, curRoom, sampleCompass, sampleLantern, villain)) { dial(player, \"Testo\"); }";
+        var dsl = new DslSource("changed.seg", $"world game\nuse sampleInstrument for goalInspectInstrument:\n    named-cutscene {header}:\n        player: Testo\n    end\nend\n");
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareNamedCutscenes(
             MigrationVerifier.ExtractCSharpNamedCutscenes("original.cs", csharp),
             MigrationVerifier.ExtractDslNamedCutscenes(dsl)).Status);
@@ -702,8 +694,8 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void NamedCutsceneFingerprintFailsWhenTheStatementIsRemoved()
     {
-        const string csharp = "NamedCutSceneId ncsTest = new NamedCutSceneId { serId = \"ncsTest\", titleUntranslated = \"Titolo\".translatable() }; using (namedCutScene(ncsTest, curRoom)) { dial(olivia, \"Testo\"); }";
-        const string dsl = "world game\nuse armaturaCriptaDracula for puTrovareMansoDeZuniga:\n    olivia: Testo\nend\n";
+        const string csharp = "NamedCutSceneId ncsTest = new NamedCutSceneId { serId = \"ncsTest\", titleUntranslated = \"Titolo\".translatable() }; using (namedCutScene(ncsTest, curRoom)) { dial(player, \"Testo\"); }";
+        const string dsl = "world game\nuse sampleInstrument for goalInspectInstrument:\n    player: Testo\nend\n";
         Assert.Equal(EquivalenceStatus.Fail, MigrationVerifier.CompareNamedCutscenes(
             MigrationVerifier.ExtractCSharpNamedCutscenes("original.cs", csharp),
             MigrationVerifier.ExtractDslNamedCutscenes(new DslSource("removed.seg", dsl))).Status);
@@ -712,7 +704,7 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void SemanticRegistrationExtractionRequiresTheMatchingTree()
     {
-        var tree = CSharpSyntaxTree.ParseText("void Configure() { addHandlerUseFor(mareSpiaggia, objective, e => { }); }", path: "handlers.cs");
+        var tree = CSharpSyntaxTree.ParseText("void Configure() { addHandlerUseFor(sampleBridge, objective, e => { }); }", path: "handlers.cs");
         var refs = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(System.IO.Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToArray();
         var compilation = CSharpCompilation.Create("RegistrationModel", new[] { tree }, refs);
         var registrations = MigrationVerifier.ExtractCSharpRegistrations(tree, compilation.GetSemanticModel(tree));
@@ -723,7 +715,7 @@ public sealed class MigrationVerificationTests
     [Fact]
     public void SemanticRegistrationStringExtractionFollowsTheResolvedHelperOverload()
     {
-        const string csharp = "class W { void Configure() { addHandlerUseFor(item, objective, e => { helper(1); }); } void helper(int value) { dial(camilla, \"Int\"); } void helper(string value) { dial(camilla, \"String\"); } }";
+        const string csharp = "class W { void Configure() { addHandlerUseFor(item, objective, e => { helper(1); }); } void helper(int value) { dial(partner, \"Int\"); } void helper(string value) { dial(partner, \"String\"); } }";
         var tree = CSharpSyntaxTree.ParseText(csharp, path: "handlers.cs");
         var refs = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(System.IO.Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToArray();
         var compilation = CSharpCompilation.Create("HelperOverloads", new[] { tree }, refs);
@@ -799,24 +791,4 @@ public sealed class MigrationVerificationTests
         return (compilation.GetSemanticModel(tree), methods);
     }
 
-    private static string? FindAncestorWithDirectory(string start, string name)
-    {
-        for (var current = new DirectoryInfo(start); current is not null; current = current.Parent)
-            if (current.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return current.FullName;
-        return null;
-    }
-
-    private static string GitShow(string repository, string commit, string path)
-    {
-        var start = new ProcessStartInfo("git", $"-C \"{repository}\" show {commit}:{path}")
-        {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
-        };
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return output;
-    }
 }
