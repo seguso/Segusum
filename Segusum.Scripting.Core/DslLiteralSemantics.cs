@@ -120,3 +120,11 @@ public static class DslRoomSemantics
         literal = null!; return false;
     }
 }
+
+/// <summary>Objective text is implicitly translated; serialization identity is not.</summary>
+public static class DslObjectiveSemantics
+{
+    public static bool IsRequired(string name) => name is "serId" or "nameReadable";
+    public static bool IsTranslatable(string name) => name is "nameReadable" or "CustomExplanationsIntro" or "CustomExplanationsFailureTemplate" or "ContainedSubject";
+    public static bool IsSupported(string name) => name == "serId" || IsTranslatable(name);
+}

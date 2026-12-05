@@ -91,6 +91,7 @@ public static partial class DslParser
                 {
                     case "default-prepare-room": result.Add(new DefaultPrepareRoomDeclaration(ParseBody(true), span)); break;
                     case "prepare-dialog": result.Add(new PrepareDialogDeclaration(ParseBody(true), span)); break;
+                    case "objective": result.Add(profile.Measure("ParseDeclaration.objective", () => ParseObjective(span))); break;
                     case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
                     case "def": result.Add(profile.Measure("ParseDeclaration.def", () => ParseFunction(span))); break;
@@ -118,6 +119,20 @@ public static partial class DslParser
             }
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
+        }
+        private ObjectiveDeclaration ParseObjective(SourceSpan span)
+        {
+            var name = WordToken();
+            Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<ObjectivePropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken(); Need("=");
+                properties.Add(new ObjectivePropertyDeclaration(property.Text, RootExpression(), property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ObjectiveDeclaration(name.Text, properties, span) { NameSpan = name.Span };
         }
         private RoomDeclaration ParseRoom(SourceSpan span)
         {

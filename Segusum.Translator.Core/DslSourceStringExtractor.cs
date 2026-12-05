@@ -17,6 +17,10 @@ public sealed class DslSourceStringExtractor
             var document = DslParser.Parse(new DslSource(relativePath, File.ReadAllText(path))).Document;
             foreach (var declaration in document.Declarations)
             {
+                if (declaration is ObjectiveDeclaration goal)
+                    foreach (var property in goal.Properties)
+                        if (DslObjectiveSemantics.IsTranslatable(property.Name))
+                            Add(result, property.Value, relativePath, property.Value.Span.Line);
                 if (declaration is RoomDeclaration room)
                 {
                     foreach (var property in room.Properties)

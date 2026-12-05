@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,10 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case ObjectiveDeclaration goal:
+                    AddDslIdentity(goal.Name, "objective", goal.NameSpan);
+                    RecordDslReference(goal.Name, goal.NameSpan, BoundSymbolKind.Objective, goal.Name, "definition");
+                    break;
                 case RoomDeclaration location:
                     AddDslIdentity(location.Name, "room", location.NameSpan);
                     RecordDslReference(location.Name, location.NameSpan, BoundSymbolKind.Room, location.Name, "definition");
@@ -235,6 +239,7 @@ public sealed class DslBinder
         profile.AddPhase("FindNamedCutscenes", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
         BindRoomDeclarations(declarations);
+        BindObjectiveDeclarations(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -372,6 +377,81 @@ public sealed class DslBinder
             foreach (var required in new[] { "roomId", "nameForMap", "whatToSayWhenEnteringRoom" })
                 if (!properties.Contains(required))
                     Report("SEGDSL340", $"Missing required room property '{required}'.", location.NameSpan);
+        }
+    }
+
+    private void BindObjectiveDeclarations(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var goals = declarations.OfType<ObjectiveDeclaration>().ToArray();
+        if (goals.Length == 0) return;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        // Existing authored C# and SEG objectives may coexist during migration.
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>()
+                     .Where(f => !f.IsStatic && SymbolEqualityComparer.Default.Equals(f.Type, objective) && !SegusumGeneratedSource.IsGenerated(f)))
+        {
+            foreach (var syntax in field.DeclaringSyntaxReferences)
+            {
+                if (syntax.GetSyntax(bindCancellation) is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable ||
+                    variable.Initializer?.Value is not Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax creation ||
+                    creation.Initializer == null) continue;
+                foreach (var assignment in creation.Initializer.Expressions.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>())
+                {
+                    if (assignment.Left.ToString() != "serId") continue;
+                    var constant = compilation.GetSemanticModel(assignment.SyntaxTree).GetConstantValue(assignment.Right, bindCancellation);
+                    if (constant.HasValue && constant.Value is string id) ids.Add(id);
+                }
+            }
+        }
+        foreach (var goal in goals)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(goal.Name) || goal.Name.Contains('-'))
+                Report("SEGDSL343", $"Invalid objective field name '{goal.Name}'.", goal.NameSpan);
+            if (world.GetMembers(Name(goal.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL343", $"Objective '{goal.Name}' already has a C# declaration.", goal.NameSpan);
+            if (model.DslDefinitions.Keys.Any(x => x.ScopeSpan == default && x.DeclarationSpan != goal.NameSpan &&
+                    NormalizeKey(x.Name) == NormalizeKey(goal.Name)))
+                Report("SEGDSL343", $"Duplicate or normalized-colliding objective declaration '{goal.Name}'.", goal.NameSpan);
+            AddGlobal(goal.Name, objective, goal.NameSpan, BoundSymbolKind.Objective);
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in goal.Properties)
+            {
+                if (!properties.Add(property.Name))
+                    Report("SEGDSL343", $"Duplicate objective property '{property.Name}'.", property.Span);
+                if (!DslObjectiveSemantics.IsSupported(property.Name))
+                {
+                    Report("SEGDSL343", $"Unknown or unsupported objective property '{property.Name}'.", property.Span);
+                    continue;
+                }
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal))
+                {
+                    Report("SEGDSL343", $"Objective property '{property.Name}' requires a constant string.", property.Value.Span);
+                    continue;
+                }
+                var member = objective?.GetMembers(property.Name).FirstOrDefault(m => m switch
+                {
+                    IFieldSymbol f => !f.IsStatic && !f.IsReadOnly && f.DeclaredAccessibility == Accessibility.Public &&
+                        f.Type.SpecialType == SpecialType.System_String,
+                    IPropertySymbol p => !p.IsStatic && p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
+                        p.Type.SpecialType == SpecialType.System_String,
+                    _ => false
+                });
+                if (member == null)
+                    Report("SEGDSL343", $"Objective property '{property.Name}' is not a writable string member.", property.Span);
+                else RecordReference(property.Name, property.Span,
+                    member is IFieldSymbol ? BoundSymbolKind.CSharpField : BoundSymbolKind.CSharpProperty, member, null, "name");
+                if (property.Name == "serId")
+                {
+                    var id = DslLiteralSemantics.Decode(literal);
+                    if (string.IsNullOrWhiteSpace(id))
+                        Report("SEGDSL343", "serId must be a non-empty, non-translatable string.", literal.Span);
+                    else if (!ids.Add(id))
+                        Report("SEGDSL343", $"Duplicate objective serId '{id}'.", literal.Span);
+                }
+            }
+            foreach (var required in new[] { "serId", "nameReadable" })
+                if (!properties.Contains(required))
+                    Report("SEGDSL343", $"Missing required objective property '{required}'.", goal.NameSpan);
         }
     }
 
