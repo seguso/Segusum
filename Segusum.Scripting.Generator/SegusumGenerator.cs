@@ -182,7 +182,19 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var cycle in declarations.OfType<CycleDeclaration>()) { EmitLine(sb, cycle.Span); sb.Append(" private readonly Cycle ").Append(Name(cycle.Variable)).AppendLine(" = new Cycle();"); EmitDefaultLine(sb); }
         foreach (var element in declarations.SelectMany(AllCycleElements).GroupBy(x => Name(x.Id), StringComparer.Ordinal).Select(x => x.First()).Where(x => world.GetMembers(Name(x.Id)).Length == 0))
         { EmitLine(sb, element.Span); sb.Append(" public CycleElemId ").Append(Name(element.Id)).AppendLine(" { get; set; } = new();"); EmitDefaultLine(sb); }
-        foreach (var id in declarations.SelectMany(AllNamedCutscenes).GroupBy(x => Name(x.Id), StringComparer.Ordinal).Select(x => x.First()).Where(x => world.GetMembers(Name(x.Id)).Length == 0))
+        var explicitSceneIds = declarations.OfType<NamedCutsceneIdDeclaration>().ToArray();
+        foreach (var scene in explicitSceneIds)
+        {
+            EmitLine(sb, scene.Span);
+            sb.Append(" private NamedCutSceneId ").Append(Name(scene.Name)).Append(" = new NamedCutSceneId { serId = ")
+                .Append(Emit(scene.Properties.Single(p => p.Name == "serId").Value, binder.Model))
+                .Append(", titleUntranslated = ").Append(Emit(scene.Properties.Single(p => p.Name == "title").Value, binder.Model))
+                .AppendLine(".translatable() };");
+            EmitDefaultLine(sb);
+        }
+        var explicitSceneNames = new HashSet<string>(explicitSceneIds.Select(s => Name(s.Name)), StringComparer.OrdinalIgnoreCase);
+        foreach (var id in declarations.SelectMany(AllNamedCutscenes).GroupBy(x => Name(x.Id), StringComparer.Ordinal).Select(x => x.First())
+            .Where(x => !explicitSceneNames.Contains(Name(x.Id)) && world.GetMembers(Name(x.Id)).Length == 0))
         { EmitLine(sb, id.Span); sb.Append(" public NamedCutSceneId ").Append(Name(id.Id)).Append(" = new NamedCutSceneId { serId = \"").Append(EscapeString(id.Id)).Append("\", titleUntranslated = ").Append(Emit(id.Title, binder.Model)).AppendLine(".translatable() };"); EmitDefaultLine(sb); }
         foreach (var function in declarations.OfType<FunctionDeclaration>()) EmitFunction(sb, function, binder.Model);
         foreach (var before in declarations.OfType<BeforeRoomChangeDeclaration>().Take(1)) EmitBeforeRoomChange(sb, before, binder.Model);

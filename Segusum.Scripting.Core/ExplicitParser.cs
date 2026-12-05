@@ -97,6 +97,7 @@ public static partial class DslParser
                     case "default-text-input-exp-group": result.Add(new DefaultTextInputExpGroupDeclaration(ReferenceToken(), span)); break;
                     case "object": result.Add(ParseObject(span, false)); break;
                     case "character": result.Add(ParseObject(span, true)); break;
+                    case "named-cutscene-id": result.Add(ParseNamedCutsceneId(span)); break;
                     case "aspect": result.Add(ParseVisual(span, false)); break;
                     case "alternate-position": result.Add(ParseVisual(span, true)); break;
                     case "explanation":
@@ -130,6 +131,19 @@ public static partial class DslParser
             }
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
+        }
+        private NamedCutsceneIdDeclaration ParseNamedCutsceneId(SourceSpan span)
+        {
+            var name = WordToken(); Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<VisualPropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken(); Need("=");
+                properties.Add(new VisualPropertyDeclaration(property.Text, ArgumentValue(), property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new NamedCutsceneIdDeclaration(name.Text, properties, span) { NameSpan = name.Span };
         }
         private IdentifierExpression ReferenceToken()
         {

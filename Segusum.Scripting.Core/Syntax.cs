@@ -48,6 +48,10 @@ public sealed record VisualDeclaration(string Name,bool IsAlternatePosition,IRea
     public string Keyword => IsAlternatePosition ? "alternate-position" : "aspect";
     public string RuntimeType => IsAlternatePosition ? "AlternatePosition" : "Aspect";
 }
+public sealed record NamedCutsceneIdDeclaration(string Name,IReadOnlyList<VisualPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+}
 public sealed record TextEntityPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record TextEntityDeclaration(string Name,string Keyword,IReadOnlyList<TextEntityPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {

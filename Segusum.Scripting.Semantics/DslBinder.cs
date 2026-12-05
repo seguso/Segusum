@@ -115,6 +115,7 @@ public sealed class DslBinder
     private readonly HashSet<string> cycleElementDuplicateReports = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ITypeSymbol> namedCutsceneGlobals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> namedCutsceneMetadata = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, NamedCutsceneIdDeclaration> explicitNamedCutscenes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BoundSymbolKind> globalKinds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FunctionDeclaration> functions = new(StringComparer.Ordinal);
     private readonly BoundModel model = new();
@@ -208,6 +209,13 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case NamedCutsceneIdDeclaration scene:
+                    AddDslIdentity(scene.Name, "named-cutscene-id", scene.NameSpan);
+                    RecordDslReference(scene.Name, scene.NameSpan, BoundSymbolKind.NamedCutsceneId, scene.Name, "definition");
+                    if (!explicitNamedCutscenes.ContainsKey(NormalizeKey(scene.Name)))
+                        explicitNamedCutscenes.Add(NormalizeKey(scene.Name), scene);
+                    else Report("SEGDSL350", "Duplicate named-cutscene-id declaration.", scene.NameSpan);
+                    break;
                 case ExpGroupDeclaration group:
                     AddDslIdentity(group.Name, "exp-group", group.NameSpan);
                     RecordDslReference(group.Name, group.NameSpan, BoundSymbolKind.ExpGroup, group.Name, "definition");
@@ -255,7 +263,8 @@ public sealed class DslBinder
             RecordDslReference(cycle.Variable, cycle.VariableSpan, BoundSymbolKind.Cycle, cycle.Variable, "definition");
         profile.AddPhase("first declaration identity pass", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
-        foreach (var id in profile.MeasureEnumerable("FindNamedCutscenes", declarations.SelectMany(FindNamedCutscenes))) AddDslIdentity(id.Id, "named-cutscene", id.IdSpan);
+        foreach (var id in profile.MeasureEnumerable("FindNamedCutscenes", declarations.SelectMany(FindNamedCutscenes)))
+            if (!explicitNamedCutscenes.ContainsKey(NormalizeKey(id.Id))) AddDslIdentity(id.Id, "named-cutscene", id.IdSpan);
         profile.AddPhase("FindNamedCutscenes", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
         BindRoomDeclarations(declarations);
@@ -279,6 +288,7 @@ public sealed class DslBinder
         foreach (var cycleDeclaration in declarations.OfType<CycleDeclaration>()) AddGlobal(cycleDeclaration.Variable, cycle, cycleDeclaration.Span, BoundSymbolKind.Cycle);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) AddGlobal(element.Id, cycleElementId, element.Span, BoundSymbolKind.CycleElementId);
         foreach (var element in declarations.SelectMany(FindNestedElements)) AddGlobal(element.Id, cycleElementId, element.Span, BoundSymbolKind.CycleElementId);
+        BindExplicitNamedCutsceneIds(declarations);
         foreach (var id in profile.MeasureEnumerable("FindNamedCutscenes", declarations.SelectMany(FindNamedCutscenes))) AddNamedCutsceneGlobal(id);
         profile.AddPhase("AddGlobal states/cycles/elements", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
@@ -1377,9 +1387,76 @@ public sealed class DslBinder
         foreach (var argument in statement.Arguments) BindExpression(argument, scope ?? new());
         BindStatements(statement.Body, scope == null ? new() : new(scope), returnType);
     }
+    private void BindExplicitNamedCutsceneIds(IReadOnlyList<DslDeclaration> declarations)
+    {
+        if (explicitNamedCutscenes.Count == 0) return;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        // Existing authored fields may coexist. Read constant stable IDs without
+        // evaluating or altering user code.
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>()
+                     .Where(f => !f.IsStatic && SymbolEqualityComparer.Default.Equals(f.Type, namedCutsceneId)
+                         && !SegusumGeneratedSource.IsGenerated(f)))
+            foreach (var syntax in field.DeclaringSyntaxReferences)
+                if (syntax.GetSyntax(bindCancellation) is Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable &&
+                    variable.Initializer?.Value is Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax { Initializer: { } initializer })
+                    foreach (var assignment in initializer.Expressions.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>())
+                        if (assignment.Left.ToString() == "serId")
+                        {
+                            var constant = compilation.GetSemanticModel(assignment.SyntaxTree).GetConstantValue(assignment.Right, bindCancellation);
+                            if (constant.HasValue && constant.Value is string value) ids.Add(value);
+                        }
+        foreach (var scene in declarations.SelectMany(FindNamedCutscenes))
+            if (!explicitNamedCutscenes.ContainsKey(NormalizeKey(scene.Id)) &&
+                !ResolveCSharpMembers(scene.Id).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                ids.Add(scene.Id);
+        foreach (var declaration in explicitNamedCutscenes.Values)
+        {
+            var key = NormalizeKey(declaration.Name);
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(declaration.Name) || declaration.Name.Contains('-') ||
+                world.GetMembers(Name(declaration.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)) ||
+                globals.ContainsKey(key) || cycleElementGlobals.Keys.Any(n => NormalizeKey(n) == key) ||
+                model.DslDefinitions.Keys.Any(x => x.ScopeSpan == default && x.DeclarationSpan != declaration.NameSpan &&
+                    NormalizeKey(x.Name) == key))
+                Report("SEGDSL350", "Invalid or colliding named-cutscene-id '" + declaration.Name + "'.", declaration.NameSpan);
+            if (namedCutsceneId != null) namedCutsceneGlobals[key] = namedCutsceneId;
+            model.References[declaration.Name] = Name(declaration.Name);
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in declaration.Properties)
+            {
+                if (!properties.Add(property.Name) || property.Name is not ("serId" or "title"))
+                {
+                    Report("SEGDSL350", "Unknown or duplicate named-cutscene-id property '" + property.Name + "'.", property.Span);
+                    continue;
+                }
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal))
+                {
+                    Report("SEGDSL350", "named-cutscene-id properties require constant strings.", property.Value.Span);
+                    continue;
+                }
+                var value = DslLiteralSemantics.Decode(literal);
+                if (string.IsNullOrWhiteSpace(value))
+                    Report("SEGDSL350", property.Name + " must not be empty.", literal.Span);
+                else if (property.Name == "serId" && !ids.Add(value))
+                    Report("SEGDSL350", "Duplicate NamedCutSceneId serId '" + value + "'.", literal.Span);
+            }
+            foreach (var required in new[] { "serId", "title" })
+                if (!properties.Contains(required))
+                    Report("SEGDSL350", "Missing required named-cutscene-id property '" + required + "'.", declaration.NameSpan);
+        }
+    }
+
     private void AddNamedCutsceneGlobal(NamedCutsceneStatement statement)
     {
         var key = NormalizeKey(statement.Id);
+        if (explicitNamedCutscenes.TryGetValue(key, out var declaration))
+        {
+            var property = declaration.Properties.FirstOrDefault(p => p.Name == "title");
+            if (property != null && DslRoomSemantics.TryGetString(property.Value, out var title) &&
+                DslRoomSemantics.TryGetString(statement.Title, out var inlineTitle) &&
+                DslLiteralSemantics.Decode(title) != DslLiteralSemantics.Decode(inlineTitle))
+                Report("SEGDSL350", "named-cutscene title differs from its explicit declaration.", statement.IdSpan);
+            return;
+        }
         RegisterNamedCutsceneMetadata(key, statement);
         var existing = ResolveCSharpMembers(statement.Id).FirstOrDefault();
         if (existing != null)
