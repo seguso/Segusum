@@ -124,13 +124,13 @@ if (string.Equals(args[0], "migrate-invariants", StringComparison.OrdinalIgnoreC
     if (args.Length != 6 || args[2] != "--world" || args[4] != "--output")
     { Console.Error.WriteLine("Usage: migrate-invariants <file.cs> --world WORLD --output NEW.seg"); return 2; }
     var source = Path.GetFullPath(args[1]);
-    var output = Path.GetFullPath(args[5]);
-    if (File.Exists(output) || string.Equals(source, output, StringComparison.OrdinalIgnoreCase))
+    var invariantOutput = Path.GetFullPath(args[5]);
+    if (File.Exists(invariantOutput) || string.Equals(source, invariantOutput, StringComparison.OrdinalIgnoreCase))
     { Console.Error.WriteLine("Specify a new output file."); return 2; }
     var migration = CSharpToSegTranspiler.MigrateInvariantConditions(source, File.ReadAllText(source), args[3]);
     foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
     if (!migration.Succeeded) return 1;
-    File.WriteAllText(output, migration.SegText);
+    File.WriteAllText(invariantOutput, migration.SegText);
     Console.WriteLine($"Invariant conditions: statements={migration.Statements}; helpers={migration.Helpers}; comments={migration.Comments}; structural round-trip OK. Preview only.");
     return 0;
 }
