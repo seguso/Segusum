@@ -332,13 +332,13 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start).ToArray();
         if (objects.Length == 0) return;
         EmitLine(sb, objects[0].DynamicName!.Span);
-        sb.AppendLine(" public override string dynamicObjectName(LogicObj __segObjectTarget, bool withArticle, bool isForDialog)");
+        sb.AppendLine(" public override string dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog)");
         sb.AppendLine(" {"); EmitDefaultLine(sb);
         foreach (var entity in objects)
         {
             var block = entity.DynamicName!;
             EmitLine(sb, block.Span);
-            sb.Append("  if (object.ReferenceEquals(__segObjectTarget, this.").Append(Name(entity.Name)).AppendLine("))\n  {");
+            sb.Append("  if (object.ReferenceEquals(lo, this.").Append(Name(entity.Name)).AppendLine("))\n  {");
             EmitDefaultLine(sb);
             foreach (var statement in block.Body) EmitStatement(sb, statement, "   ", null, model, "string", translateNameReturn: true);
             sb.AppendLine("  }"); EmitDefaultLine(sb);

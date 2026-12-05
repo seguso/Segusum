@@ -974,6 +974,181 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string ObjectNameFixture = """
+        world game
+        object sampleItem:
+            loId = "item-id"
+            name = "Item"
+            dynamic-name:
+                if withArticle:
+                    ret "the item"
+                elif IsTextMode and not isForDialog:
+                    ret "item on the shelf"
+                else:
+                    ret null
+                end
+            end
+        end
+        character sampleActor:
+            loId = "actor-id"
+            name = "Actor"
+            dynamic-name:
+                if isForDialog:
+                    ret "Speaker"
+                end
+                ret "Actor"
+            end
+        end
+        object untouched:
+            loId = "untouched-id"
+            name = "Untouched"
+        end
+        """;
+
+    [Fact]
+    public void ObjectNames_GenerateExistingOverrideAndTypedContext()
+    {
+        var result = Run(ObjectNameFixture);
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var code = Generated(result);
+        Assert.Contains("dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog)", code);
+        Assert.Contains("object.ReferenceEquals(lo, this.sampleItem)", code);
+        Assert.Contains("object.ReferenceEquals(lo, this.sampleActor)", code);
+        Assert.DoesNotContain("object.ReferenceEquals(lo, this.untouched)", code);
+        Assert.Contains("return \"the item\".translatable();", code);
+        Assert.Contains("return null;", code);
+        var root = CSharpSyntaxTree.ParseText(code).GetRoot();
+        var method = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>(),
+            m => m.Identifier.ValueText == "dynamicObjectName");
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("return null;"), method.Body!.Statements.Last()));
+        AssertGeneratedCompilationSucceeds(Run("object x:\n    name = \"X\"\n    loId = \"x\"\nend",
+            "public override string dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog) => null!;"));
+    }
+
+    [Fact]
+    public void ObjectNames_RejectInvalidBlocksAndCSharpOverride()
+    {
+        string Object(string body) => "world game\nobject sampleItem:\n    loId = \"item-id\"\n    name = \"Item\"\n" + body + "\nend\n";
+        foreach (var (body, expected) in new[]
+        {
+            ("    dynamic-name:\n        ret 1\n    end", "return type mismatch"),
+            ("    dynamic-name:\n        if withArticle:\n            ret \"Item\"\n        end\n    end", "Every path"),
+            ("    dynamic-name:\n        ret \"Item\"\n    end\n    dynamic-name:\n        ret \"Other\"\n    end", "Duplicate dynamic-name")
+        })
+        {
+            var diagnostics = Run(Object(body)).Diagnostics;
+            Assert.True(diagnostics.Any(d => d.GetMessage().Contains(expected, StringComparison.Ordinal)),
+                $"Expected {expected}; actual: {string.Join(" | ", diagnostics.Select(d => d.GetMessage()))}");
+        }
+        Assert.Contains(Run(ObjectNameFixture, "public override string dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog) => null!;").Diagnostics,
+            d => d.GetMessage().Contains("dynamicObjectName already has a C# override"));
+        Assert.Contains(Run("def notInName ret bool:\n    ret withArticle\nend").Diagnostics,
+            d => d.GetMessage().Contains("Unknown identifier"));
+    }
+
+    [Fact]
+    public void ObjectNames_MigrateSharedDispatchWithoutDuplicatingComments()
+    {
+        const string objects = """
+            world game
+            object sampleItem:
+                loId = "item-id"
+                name = "Item"
+            end
+            object secondItem:
+                loId = "second-id"
+                name = "Second"
+            end
+            character sampleActor:
+                loId = "actor-id"
+                name = "Actor"
+            end
+            object untouched:
+                loId = "untouched-id"
+                name = "Untouched"
+            end
+            """;
+        const string cs = """
+            partial class World
+            {
+                public override string dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog)
+                {
+                    var sh = new SwitchHelper();
+                    if (sh.equals(lo, sampleItem) || sh.equals(lo, secondItem))
+                    {
+                        // belongs to the shared branch
+                        if (withArticle)
+                        {
+                            return "the item".translatable();
+                        }
+                        else if (IsTextMode && !isForDialog)
+                        {
+                            return "item on the shelf".translatable();
+                        }
+                        else
+                        {
+                            return null;
+                        }
+                    }
+                    //else if (sh.equals(lo, obsoleteItem)) { return "Old".translatable(); }
+                    else if (sh.equals(lo, sampleActor))
+                    {
+                        if (isForDialog)
+                            return "Speaker".translatable();
+                        else
+                            return "Actor".translatable();
+                    }
+                    else { return null; }
+                }
+                // unrelated member
+                int preserved = 1;
+            }
+            """;
+        var sources = new[] { new DslSource("Objects.seg", objects) };
+        var migrated = CSharpToSegTranspiler.MigrateObjectNames(new DslSource("Names.cs", cs), sources);
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(2, migrated.Branches);
+        Assert.Equal(3, migrated.Names);
+        var seg = migrated.SegFiles["Objects.seg"];
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(seg, "belongs to the shared branch").Count);
+        Assert.Contains("//else if (sh.equals(lo, obsoleteItem))", migrated.RemainingCSharp);
+        Assert.Contains("// unrelated member", migrated.RemainingCSharp);
+        Assert.DoesNotContain("obsoleteItem", seg);
+        Assert.DoesNotContain("public override string dynamicObjectName", migrated.RemainingCSharp);
+        var parsed = DslParser.Parse(new DslSource("Objects.seg", seg));
+        Assert.Empty(parsed.Diagnostics);
+        var entities = parsed.Document.Declarations.OfType<ObjectDeclaration>().ToArray();
+        Assert.Equal(4, entities.Length);
+        Assert.NotNull(entities[0].DynamicName);
+        Assert.NotNull(entities[1].DynamicName);
+        Assert.NotNull(entities[2].DynamicName);
+        Assert.Null(entities[3].DynamicName);
+        AssertGeneratedCompilationSucceeds(Run(seg));
+        var again = CSharpToSegTranspiler.MigrateObjectNames(new DslSource("Names.cs", cs), sources);
+        Assert.Equal(seg, again.SegFiles["Objects.seg"]);
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+        Assert.False(CSharpToSegTranspiler.MigrateObjectNames(new DslSource("Names.cs",
+            cs.Replace("sh.equals(lo, secondItem)", "sh.equals(lo, missingItem)")), sources).Succeeded);
+        Assert.False(CSharpToSegTranspiler.MigrateObjectNames(new DslSource("Names.cs",
+            cs.Replace("sh.equals(lo, secondItem)", "sh.equals(lo, sampleItem)")), sources).Succeeded);
+        Assert.False(CSharpToSegTranspiler.MigrateObjectNames(new DslSource("Names.cs",
+            cs.Replace("\"the item\".translatable()", "\"untranslated\"")), sources).Succeeded);
+        var directory = Path.Combine(Path.GetTempPath(), "seg-object-names-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "Objects.seg"), seg);
+            var strings = new Segusum.Translator.Core.DslSourceStringExtractor().Extract(directory).Select(x => x.Value).ToArray();
+            Assert.Contains("the item", strings);
+            Assert.Contains("item on the shelf", strings);
+            Assert.Contains("Speaker", strings);
+            Assert.DoesNotContain("item-id", strings);
+            Assert.DoesNotContain("Old", strings);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

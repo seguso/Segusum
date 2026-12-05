@@ -605,3 +605,25 @@ end
 All values are constant strings. The explanation kinds require serId and text; text-input requires serId, shortTitle, longIntro and optionally introBeforeSecondTextbox and preamboloExplanation. Omitted arguments retain the existing runtime constructor defaults. The generator uses the existing constructors and applies implicit translation to all text fields, not IDs. IDs are compared ordinally, never trimmed or rewritten on rename; uniqueness is checked per reflection lookup domain, including constant IDs of coexisting authored C# fields. No changes to handler registration, continuation logic, serialization or rendering.
 
 `migrate-text-entities INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` selectively previews constructor-only declarations (explicit or target-typed new), with positional explanation arguments and positional or named TextInput arguments. It rejects unexpected translation markers, unsupported argument forms and missing required values instead of changing semantics. It verifies parsed declaration values, preserves associated comments and residual C# members, and writes Explanations.seg and TextInputs.seg separately. It never writes to the original source. Templates, fillers, verbs and cutscene IDs are not selected.
+
+## Object/character dynamic names (15A)
+
+```seg
+object exampleItem:
+    loId = "item-id"
+    name = "Item"
+    dynamic-name:
+        if withArticle:
+            ret "the item"
+        elif IsTextMode and not isForDialog:
+            ret "item on the shelf"
+        else:
+            ret null
+        end
+    end
+end
+```
+
+A single optional dynamic-name block is valid on object and character. It returns string or null on every path; the existing boolean context names withArticle and isForDialog are available only in the block. The generator emits the existing dynamicObjectName(LogicObj lo, bool withArticle, bool isForDialog) override, using reference identity and null for objects without a block. Literal returned names are implicit translation entries. An authored override cannot coexist with SEG blocks. The migration assumes dispatch targets are distinct stable instance fields, as for room dispatch.
+
+`migrate-object-names NAMES.cs OBJECTS.seg... --output NEW_DIR` accepts a single identity dispatch chain, including SwitchHelper.equals and OR groups of unique targets. It verifies source condition/return equivalence, unchanged SEG metadata and unrelated declarations, and residual C# member and comment equality. A shared branch is expanded to identical bodies; associated comments are emitted once, while detached disabled branches remain in residual C#. The original sources are not modified by the preview. No runtime or presentation mode changes.

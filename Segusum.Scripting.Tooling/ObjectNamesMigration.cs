@@ -109,7 +109,7 @@ public static partial class CSharpToSegTranspiler
             void Comments(StringBuilder sb, int start, int end, int level)
             {
                 foreach (var t in allComments.Where(t => t.SpanStart >= start && t.SpanStart < end))
-                    if (moved.Add(t.SpanStart)) EmitTriviaComments(new[] { t }, sb, level);
+                    if (moved.Add(t.SpanStart)) sb.Append(Indent(level)).AppendLine(t.ToFullString());
             }
             void EmitBody(StatementSyntax statement, StringBuilder sb, int level)
             {
@@ -235,9 +235,19 @@ public static partial class CSharpToSegTranspiler
             var residualTree = CSharpSyntaxTree.ParseText(residual, path: namesSource.Path);
             if (residualTree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
                 return Fail("Residual C# failed to parse.");
-            // Every comment owned by the original override is either emitted
-            // exactly once or kept as detached historical text.
-            if (moved.Count + allComments.Count(t => !moved.Contains(t.SpanStart)) != allComments.Length)
+            var withoutMethod = root.RemoveNode(method, SyntaxRemoveOptions.KeepNoTrivia);
+            if (withoutMethod == null || !SyntaxFactory.AreEquivalent(withoutMethod, residualTree.GetRoot()))
+                return Fail("Residual C# member equivalence failed.");
+            // Compare actual emitted comments plus the residual source, not a
+            // count of the planned moves. Ignore only physical line endings.
+            string CommentText(SyntaxTrivia t) => t.ToFullString().Replace("\r\n", "\n");
+            var beforeComments = root.DescendantTrivia(descendIntoTrivia: false).Where(IsComment)
+                .Select(CommentText).OrderBy(x => x, StringComparer.Ordinal);
+            var emittedComments = SyntaxFactory.ParseTokens(string.Join("\n", blocks.Values))
+                .SelectMany(t => t.LeadingTrivia.Concat(t.TrailingTrivia)).Where(IsComment).Select(CommentText);
+            var afterComments = residualTree.GetRoot().DescendantTrivia(descendIntoTrivia: false).Where(IsComment)
+                .Select(CommentText).Concat(emittedComments).OrderBy(x => x, StringComparer.Ordinal);
+            if (!beforeComments.SequenceEqual(afterComments, StringComparer.Ordinal))
                 return Fail("Comment ownership audit failed.");
             return new(files, residual, branches, blocks.Count, diagnostics);
         }

@@ -273,3 +273,7 @@ Approved `aspect` and `alternate-position` declarations each require a nonempty 
 ## Tranche 14D — constructor-backed explanation and text-input declarations
 
 The approved `explanation`, `explanation-with-cont` and `text-input` declarations emit private instance fields using the original runtime constructors. Preserve exact IDs (including trailing spaces), original translated text, annotations and omitted optional arguments. Only the text properties are implicit translation entries. Template, Filler, verbs and named cutscene IDs are outside this migration. The selective `migrate-text-entities` command previews Explanations.seg, TextInputs.seg and residual C# with comment/AST/value audits; consumer must validate before applying. Public tests use synthetic examples only.
+
+## Tranche 15A — object dynamic-name blocks
+
+Nested object/character dynamic-name uses the original boolean withArticle/isForDialog context and null fallback; generated override retains its C# signature and reference identity. Literal return texts are implicitly translated. The generic migrate-object-names preview verifies every branch body against the C# source and preserves existing declarations and comments. Shared dispatch body replicated for each unique target with comments once; detached comments stay in residual C#. Tests use synthetic fixtures only. Consumer must validate locally.
