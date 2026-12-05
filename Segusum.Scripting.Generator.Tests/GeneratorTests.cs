@@ -982,7 +982,7 @@ public sealed class GeneratorTests
             dynamic-name:
                 if withArticle:
                     ret "the item"
-                elif IsTextMode and not isForDialog:
+                elif (IsTextMode and (not isForDialog)):
                     ret "item on the shelf"
                 else:
                     ret null
@@ -1111,7 +1111,7 @@ public sealed class GeneratorTests
         Assert.Equal(2, migrated.Branches);
         Assert.Equal(3, migrated.Names);
         var seg = migrated.SegFiles["Objects.seg"];
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(seg, "belongs to the shared branch").Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(seg, "belongs to the shared branch").Cast<System.Text.RegularExpressions.Match>());
         Assert.Contains("//else if (sh.equals(lo, obsoleteItem))", migrated.RemainingCSharp);
         Assert.Contains("// unrelated member", migrated.RemainingCSharp);
         Assert.DoesNotContain("obsoleteItem", seg);

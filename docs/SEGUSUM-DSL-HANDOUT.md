@@ -615,7 +615,7 @@ object exampleItem:
     dynamic-name:
         if withArticle:
             ret "the item"
-        elif IsTextMode and not isForDialog:
+        elif (IsTextMode and (not isForDialog)):
             ret "item on the shelf"
         else:
             ret null
