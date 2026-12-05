@@ -174,3 +174,16 @@ Graphics reload cache miss is now handled by restoring the authenticated user's 
 Local graphics reload diagnostic: trace MapPathCrossHost calls during ParseCoordFile, compare direct JSON snapshots (absolute paths, UTC timestamp, SHA256, raw sprite/layer entries) from resolved and candidate build/working-directory copies with parser output and final client layers. Browser console emits a JSON diagnostic; script version 101. No path-resolution, parser, cache or gameplay behavior change. Root cause not yet verified at runtime.
 
 Room graphics authoring root: an opted-in host calls Utils.ConfigureRoomGraphicsWebRoot once before creating worlds, with its actual physical web root. ParseCoordFile and graphics reload validation/diagnostics use MapRoomGraphicsPath: the configured root is authoritative even for missing assets, with no build-directory fallback. Hosts without explicit configuration retain the historical MapPathCrossHost behavior. Litgir Development selects its source wwwroot and configures the engine accordingly; Production remains unchanged. Added path resolver regression tests; local build/runtime pending.
+
+## Static room declarations — feature/seg-room-declarations (unvalidated)
+
+Candidate support for room declarations, direct SEG translation extraction,
+non-destructive Roslyn migration preview, semantic references and mixed
+C#/SEG room rename. The runtime registration and asset catalog are unchanged.
+Translation markers must be preserved exactly, and legacy ID-based lookup
+must remain available. Synthetic tests added; compile and consumer checks
+pending locally. Do not merge or switch the private consumer until the
+engine tests, migration round-trip, translation set parity and bounded
+consumer build/save-load checks pass. No private game corpus in the engine.
+Future room aspects preserve the original ordered branches and explicit
+fallback; never globally reset every character.
