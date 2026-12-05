@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Segusum.Scripting.Core\Segusum.Scripting.Core.csproj" />
     <ProjectReference Include="..\Segusum.Scripting.Generator\Segusum.Scripting.Generator.csproj" />
     <ProjectReference Include="..\Segusum.Scripting.Tooling\Segusum.Scripting.Tooling.csproj" />
+    <ProjectReference Include="..\Segusum.Translator.Core\Segusum.Translator.Core.csproj" />
   </ItemGroup>
   <ItemGroup><Using Include="Xunit" /></ItemGroup>
 </Project>
