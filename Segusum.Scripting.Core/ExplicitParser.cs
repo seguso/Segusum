@@ -89,6 +89,7 @@ public static partial class DslParser
                 var span = Current.Span; var keyword = Word();
                 switch (keyword)
                 {
+                    case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
                     case "def": result.Add(profile.Measure("ParseDeclaration.def", () => ParseFunction(span))); break;
                     case "combine": result.Add(profile.Measure("ParseDeclaration.handler.combine", () => ParseHandler("combine", span))); break;
@@ -114,6 +115,22 @@ public static partial class DslParser
             }
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
+        }
+        private RoomDeclaration ParseRoom(SourceSpan span)
+        {
+            var name = WordToken();
+            Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<RoomPropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken();
+                Need("=");
+                var value = RootExpression();
+                properties.Add(new RoomPropertyDeclaration(property.Text, value, property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new RoomDeclaration(name.Text, properties, span) { NameSpan = name.Span };
         }
         private StateDeclaration ParseState(SourceSpan span)
         {
