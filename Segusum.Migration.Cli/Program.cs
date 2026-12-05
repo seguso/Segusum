@@ -15,6 +15,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum migrate-object-names <names.cs> <objects.seg>... --output NEW_DIR");
     Console.WriteLine("segusum migrate-explanation-visibility <visibility.cs> <explanations.seg> <text-inputs.seg> --output NEW_DIR");
+    Console.WriteLine("segusum migrate-exp-links <links.cs> <entities.seg>... --output NEW_DIR");
     Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
@@ -192,6 +193,26 @@ if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnor
     if (!aspectResult.Succeeded) return 1;
     File.WriteAllText(aspectOutput, aspectResult.SegText);
     Console.WriteLine($"Migrated {aspectResult.Rooms.Count} room aspect blocks; comments={aspectResult.Comments}; round-trip OK. Preview only.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-exp-links", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length < 5 || args[args.Length - 2] != "--output")
+    { Console.Error.WriteLine("Usage: migrate-exp-links <links.cs> <entities.seg>... --output NEW_DIR"); return 2; }
+    var inputs = args.Skip(1).Take(args.Length - 3).Select(Path.GetFullPath).ToArray();
+    var directory = Path.GetFullPath(args[args.Length - 1]);
+    if (Directory.Exists(directory) || File.Exists(directory) ||
+        inputs.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != inputs.Length ||
+        inputs.Any(p => string.Equals(Path.GetFileName(p), "ExplanationGroups.seg", StringComparison.OrdinalIgnoreCase)))
+    { Console.Error.WriteLine("Use distinct filenames, no preexisting groups file and a new preview directory."); return 2; }
+    var sources = inputs.Select(p => new DslSource(p, File.ReadAllText(p))).ToArray();
+    var migration = CSharpToSegTranspiler.MigrateExplanationLinks(sources[0], sources.Skip(1).ToArray());
+    foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!migration.Succeeded) return 1;
+    Directory.CreateDirectory(directory);
+    foreach (var file in migration.SegFiles) File.WriteAllText(Path.Combine(directory, file.Key), file.Value);
+    File.WriteAllText(Path.Combine(directory, Path.GetFileName(inputs[0])), migration.RemainingCSharp);
+    Console.WriteLine($"Explanation links: groups={migration.Groups}; families={migration.Families}; contexts={migration.Contexts}; custom={migration.CustomGroups}; object exclusions={migration.ObjectExclusions}; objective exclusions={migration.ObjectiveExclusions}; continuations={migration.Continuations}; correct={migration.CorrectExplanations}; general={migration.GeneralExclusions}; text-input defaults={migration.TextInputDefaults}; AST round-trip OK. Preview only.");
     return 0;
 }
 if (string.Equals(args[0], "migrate-explanation-visibility", StringComparison.OrdinalIgnoreCase))
