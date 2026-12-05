@@ -533,3 +533,18 @@ The preview checks nested condition/statement equivalence, comment inventory
 and order; the original file is not modified. Validate consumer compilation
 before removing the original C# source. Helpers become ordinary private SEG
 definitions; callers outside the partial world class require separate review.
+
+## Objective declarations (14A)
+
+`objective NAME:` ... `end` declares a private instance Objective field.
+Required constant string properties: serId, nameReadable. Optional constant
+strings: CustomExplanationsIntro, CustomExplanationsFailureTemplate,
+ContainedSubject. All except serId are implicit translation entries. Preserve
+serId verbatim; renaming the field never changes its serialization ID. Binder
+rejects duplicate IDs, names, properties, missing required values, C# field
+collisions and nonconstant values. Existing C# objective fields may coexist.
+
+`migrate-objectives <file.cs> --world WORLD --output NEW.seg [--class NAME]`
+uses the shared static entity migration with Roslyn, retains property order,
+field names, values and comments, and checks parser round-trip. Preview only.
+Apply in the private consumer after targeted tests and successful build.

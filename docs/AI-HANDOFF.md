@@ -253,3 +253,11 @@ binder, generator, indexing/ownership, extraction and structural preview
 migration with synthetic tests. Qualified ref timestamp calls map to the
 existing mark-happened-once statement. Preserve ordered rules, helper bodies
 and comments. Local validation pending; 120 s total test/preview budget.
+
+## Tranche 14A — objectives
+
+Approved objective declarations with static text properties and explicit stable
+IDs. Parser, binder, generator, semantic tooling, translator extraction and
+shared static entity migration implemented with synthetic tests. Local
+migration/build pending. No runtime, serialization, or hint logic changes.
+Keep targeted verification under 120 seconds. Private game data stays private.

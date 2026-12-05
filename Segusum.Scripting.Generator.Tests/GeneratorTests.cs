@@ -411,6 +411,115 @@ public sealed class GeneratorTests
             source.Replace("repair();", "while (ready) repair();"), "game").Succeeded);
     }
 
+    private const string ExampleObjective = "objective sampleGoal:\n    serId = \"legacy-id\"\n    nameReadable = \"Find a key\"\n    CustomExplanationsIntro = \"What will happen?\"\n    CustomExplanationsFailureTemplate = \"{1} for {2}\"\n    ContainedSubject = \"the key\"\nend\n";
+
+    [Fact]
+    public void ObjectiveDeclarations_GeneratePrivateFieldsAndBindReferences()
+    {
+        var source = "world game\n" + ExampleObjective + "def sample ret Objective:\n    ret sampleGoal\nend\n";
+        var result = Run(source, "public Objective FromCSharp() => sampleGoal;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(result.Compilation.GetTypeByMetadataName("Demo.World")!.GetMembers("sampleGoal")));
+        Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+        Assert.False(field.IsStatic);
+        Assert.Equal("Seg.Objective", field.Type.ToDisplayString());
+        var root = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot();
+        var creation = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax>(
+            root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>()
+                .Single(x => x.Identifier.ValueText == "sampleGoal").Initializer!.Value);
+        var assignments = creation.Initializer!.Expressions.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>().ToArray();
+        Assert.Equal(5, assignments.Length);
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseExpression("\"legacy-id\""), assignments[0].Right));
+        foreach (var assignment in assignments.Skip(1))
+        {
+            var invocation = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>(assignment.Right);
+            var member = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax>(invocation.Expression);
+            Assert.Equal("translatable", member.Name.Identifier.ValueText);
+        }
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", source) });
+        var definition = workspace.GetDefinition("test.seg", 2, 12);
+        Assert.NotNull(definition);
+        Assert.Equal("objective", definition!.DslSymbol!.Kind);
+        var references = workspace.FindReferences("test.seg", 2, 12);
+        Assert.Contains(references, r => r.Location.Language == "CSharp");
+        Assert.Contains(references, r => r.Location.Language == "Segusum");
+        var rename = workspace.RenameSymbol("test.seg", 2, 12, "renamedGoal");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+        Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == 3);
+    }
+
+    [Fact]
+    public void ObjectiveDeclarations_RejectInvalidPropertiesNamesAndIds()
+    {
+        foreach (var (source, message) in new[]
+        {
+            (ExampleObjective.Replace("    serId = \"legacy-id\"\n", ""), "Missing required objective property 'serId'"),
+            (ExampleObjective.Replace("    nameReadable = \"Find a key\"\n", ""), "Missing required objective property 'nameReadable'"),
+            (ExampleObjective.Replace("\"legacy-id\"", "\"\""), "serId must be a non-empty"),
+            (ExampleObjective.Replace("ContainedSubject =", "nameReadable ="), "Duplicate objective property"),
+            (ExampleObjective.Replace("ContainedSubject =", "unknownProperty ="), "Unknown or unsupported objective property"),
+            (ExampleObjective.Replace("\"Find a key\"", "42"), "requires a constant string"),
+            (ExampleObjective + ExampleObjective, "Duplicate or normalized-colliding objective"),
+            (ExampleObjective + ExampleObjective.Replace("sampleGoal", "otherGoal"), "Duplicate objective serId")
+        })
+            Assert.Contains(Run(source).Diagnostics, d => d.GetMessage().Contains(message, StringComparison.Ordinal));
+        Assert.NotEmpty(Run(ExampleObjective.Replace("\"Find a key\"", "\"Find a key\".translatable ()")).Diagnostics);
+        Assert.Contains(Run(ExampleObjective, "private Objective sampleGoal = new Objective();").Diagnostics,
+            d => d.GetMessage().Contains("already has a C# declaration"));
+        Assert.Contains(Run(ExampleObjective, "private Objective anotherGoal = new Objective { serId = \"legacy-id\" };").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate objective serId"));
+    }
+
+    [Fact]
+    public void ObjectiveDeclarations_MigrateValuesAndCommentsAndExtractImplicitTranslations()
+    {
+        const string input = """
+            partial class World
+            {
+                // A historical note.
+                Objective sampleGoal = new Objective
+                {
+                    serId = "legacy-id",
+                    nameReadable = "Find a key".translatable(), // name rationale
+                    CustomExplanationsIntro = "What will happen?",
+                    CustomExplanationsFailureTemplate = "{1} for {2}".translatable(),
+                    ContainedSubject = "the key".translatable()
+                };
+                // A disabled goal.
+            }
+            """;
+        var migration = ObjectiveDeclarationMigration.Migrate("sample.cs", input, "game");
+        Assert.True(migration.Succeeded, string.Join("; ", migration.Diagnostics.Select(x => x.Reason)));
+        Assert.Equal(new[] { "sampleGoal" }, migration.Objectives);
+        Assert.Equal(migration.SegText, ObjectiveDeclarationMigration.Migrate("sample.cs", input, "game").SegText);
+        Assert.Contains("// A historical note.", migration.SegText);
+        Assert.Contains("// name rationale", migration.SegText);
+        Assert.Contains("// A disabled goal.", migration.SegText);
+        Assert.DoesNotContain(".translatable", migration.SegText);
+        AssertGeneratedCompilationSucceeds(Run(migration.SegText));
+        Assert.False(ObjectiveDeclarationMigration.Migrate("sample.cs", input.Replace("serId = \"legacy-id\",", ""), "game").Succeeded);
+        var directory = Path.Combine(Path.GetTempPath(), "seg-objective-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "sample.cs"), input);
+            File.WriteAllText(Path.Combine(directory, "sample.seg"), migration.SegText);
+            var extractor = new Segusum.Translator.Core.SourceStringExtractor();
+            var before = extractor.Extract(directory, new[] { "sample.cs" }).Select(x => x.Value).ToArray();
+            var after = extractor.Extract(directory, new[] { "sample.seg" }).Select(x => x.Value).ToArray();
+            Assert.Equal(4, after.Length);
+            Assert.Contains("What will happen?", after);
+            Assert.DoesNotContain("legacy-id", after);
+            Assert.All(before, value => Assert.Contains(value, after));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]
