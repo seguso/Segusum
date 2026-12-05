@@ -16,6 +16,109 @@ namespace Segusum.Scripting.Generator.Tests;
 
 public sealed class GeneratorTests
 {
+    private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\".translatable ()\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\".translatable ()\nend\n";
+
+    [Fact]
+    public void RoomsGeneratePrivateFieldsAndPreserveTranslationMarkers()
+    {
+        var result = Run(ExampleRoom + "def sample ret Room:\n    ret sampleRoom\nend", "public Room FromCSharp() => sampleRoom;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(result.Compilation.GetTypeByMetadataName("Demo.World")!.GetMembers("sampleRoom")));
+        Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+        Assert.Equal("Seg.Room", field.Type.ToDisplayString());
+        Assert.False(field.IsStatic);
+        Assert.Contains("nameForMap = \"Sample name\".translatable()", Generated(result));
+        Assert.Contains("whatToSayWhenEnteringRoom = \"Sample arrival\",", Generated(result));
+        Assert.Contains("toTheRoom = \"Sample direction\".translatable()", Generated(result));
+        Assert.DoesNotContain("\"sample-id\".translatable()", Generated(result));
+    }
+
+    [Fact]
+    public void RoomBinderRejectsMissingDuplicateUnknownAndNonConstantProperties()
+    {
+        foreach (var (source, message) in new[]
+        {
+            (ExampleRoom.Replace("    roomId = \"sample-id\"\n", ""), "Missing required room property 'roomId'"),
+            (ExampleRoom.Replace("    nameForMap = \"Sample name\".translatable ()\n", ""), "Missing required room property 'nameForMap'"),
+            (ExampleRoom.Replace("    whatToSayWhenEnteringRoom = \"Sample arrival\"\n", ""), "Missing required room property 'whatToSayWhenEnteringRoom'"),
+            (ExampleRoom.Replace("    roomId =", "    nameForMap = \"duplicate\"\n    roomId ="), "Duplicate room property"),
+            (ExampleRoom.Replace("toTheRoom =", "unknownProperty ="), "Unknown or unsupported room property"),
+            (ExampleRoom.Replace("\"Sample arrival\"", "42"), "requires a constant string"),
+            (ExampleRoom.Replace("\"sample-id\"", "\"sample-id\".translatable ()"), "non-translatable"),
+            (ExampleRoom + ExampleRoom, "Duplicate or normalized-colliding room declaration"),
+            (ExampleRoom + ExampleRoom.Replace("sampleRoom", "otherRoom"), "Duplicate roomId")
+        })
+            Assert.Contains(Run(source).Diagnostics, d => d.GetMessage().Contains(message, StringComparison.Ordinal));
+        Assert.Contains(Run(ExampleRoom, "private Room sampleRoom = new Room();").Diagnostics,
+            d => d.GetMessage().Contains("already has a C# declaration", StringComparison.Ordinal));
+        Assert.Contains(Run(ExampleRoom, "private Room anotherRoom = new Room { roomId = \"sample-id\" };").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate roomId", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RoomMigrationPreservesTranslationCatalogKeysAndHistoricalComments()
+    {
+        const string input = """
+            partial class World
+            {
+                // A historical note.
+                Room sampleRoom = new Room
+                {
+                    roomId = "sample-id",
+                    nameForMap = "Sample name".translatable(), // a property comment
+                    whatToSayWhenEnteringRoom = "Sample arrival",
+                    toTheRoom = "Sample direction".translatable(),
+                };
+                // A disabled room declaration.
+            }
+            """;
+        var migration = RoomDeclarationMigration.Migrate("sample.cs", input, "game");
+        Assert.True(migration.Succeeded, string.Join("; ", migration.Diagnostics.Select(x => x.Reason)));
+        Assert.Single(migration.Rooms);
+        Assert.Contains("// A historical note.", migration.SegText);
+        Assert.Contains("// a property comment", migration.SegText);
+        Assert.Contains("// A disabled room declaration.", migration.SegText);
+        Assert.Equal(migration.SegText, RoomDeclarationMigration.Migrate("sample.cs", input, "game").SegText);
+        var generated = Run(migration.SegText);
+        Assert.Empty(generated.Diagnostics);
+        AssertGeneratedCompilationSucceeds(generated);
+        var directory = Path.Combine(Path.GetTempPath(), "seg-room-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "sample.cs"), input);
+            File.WriteAllText(Path.Combine(directory, "sample.seg"), migration.SegText);
+            var extractor = new Segusum.Translator.Core.SourceStringExtractor();
+            var before = extractor.Extract(directory, new[] { "sample.cs" }).Select(x => x.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var after = extractor.Extract(directory, new[] { "sample.seg" }).Select(x => x.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            Assert.Equal(new[] { "Sample direction", "Sample name" }, before);
+            Assert.Equal(before, after);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void RoomReferencesAndRenameBridgeCSharpAndSegWithoutChangingId()
+    {
+        var text = "world game\n" + ExampleRoom + "def sample ret Room:\n    ret sampleRoom\nend\n";
+        var result = Run(text, "public Room FromCSharp() => sampleRoom;");
+        AssertGeneratedCompilationSucceeds(result);
+        var workspace = new DslSemanticWorkspace(result.Compilation, result.Compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", text) });
+        var definition = workspace.GetDefinition("test.seg", 2, 8);
+        Assert.NotNull(definition);
+        Assert.Equal("room", definition!.DslSymbol!.Kind);
+        var references = workspace.FindReferences("test.seg", 2, 8);
+        Assert.Contains(references, r => r.Location.Language == "CSharp");
+        Assert.Contains(references, r => r.Location.Language == "Segusum");
+        var rename = workspace.RenameSymbol("test.seg", 2, 8, "renamedRoom");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path == "test.seg");
+        Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+        Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == 3);
+    }
+
     [Fact]
     public void DefaultStatesAndStartStateGeneratePrivateFieldsAndEngineOverride()
     {
