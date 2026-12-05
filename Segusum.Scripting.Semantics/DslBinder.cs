@@ -281,6 +281,9 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case TextEntityDeclaration textEntity:
+                    BindTextEntityVisibility(textEntity);
+                    break;
                 case ObjectDeclaration entity:
                     if (entity.DynamicName is { } objectName)
                         BindRoomValue(objectName, compilation.GetSpecialType(SpecialType.System_String), objectNameContext: true);
@@ -330,6 +333,7 @@ public sealed class DslBinder
         if (objectNameBlock != null && world.GetMembers("dynamicObjectName").OfType<IMethodSymbol>()
             .Any(m => m.Parameters.Length == 3 && !SegusumGeneratedSource.IsGenerated(m)))
             Report("SEGDSL347", "dynamicObjectName already has a C# override.", objectNameBlock.Span);
+        CheckTextEntityVisibilityOverrides(declarations);
         bindCancellation.ThrowIfCancellationRequested();
     }
 
@@ -770,6 +774,45 @@ public sealed class DslBinder
                 if (!properties.Contains(required))
                     Report("SEGDSL346", $"Missing required text entity property '{required}'.", entity.NameSpan);
         }
+    }
+
+    private void BindTextEntityVisibility(TextEntityDeclaration entity)
+    {
+        if (entity.VisibleWhen != null)
+        {
+            if (entity.Keyword != "explanation")
+                Report("SEGDSL348", "visible-when is only supported on explanation.", entity.VisibleWhen.Span);
+            var boolean = compilation.GetSpecialType(SpecialType.System_Boolean);
+            RequireExpression(entity.VisibleWhen, BindExpression(entity.VisibleWhen, new(), null, boolean), boolean,
+                "visible-when must return bool.");
+        }
+        var excluded = new HashSet<string>(StringComparer.Ordinal);
+        var explanation = GetTypeByMetadataName("Seg.Explanation");
+        foreach (var target in entity.ExcludedExplanations)
+        {
+            if (entity.Keyword != "text-input")
+                Report("SEGDSL348", "exclude-exp is only supported on text-input.", target.Span);
+            var actual = BindExpression(target, new(), null, explanation);
+            if (explanation == null || actual == null || !Compatible(actual, explanation) ||
+                !model.Values.TryGetValue(target, out var bound) ||
+                bound.Kind is not (BoundSymbolKind.Explanation or BoundSymbolKind.CSharpField))
+                Report("SEGDSL348", "exclude-exp requires a reference to an Explanation field.", target.Span);
+            if (!excluded.Add(NormalizeKey(target.Name)))
+                Report("SEGDSL348", "Duplicate exclude-exp reference.", target.Span);
+        }
+    }
+
+    private void CheckTextEntityVisibilityOverrides(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var entities = declarations.OfType<TextEntityDeclaration>().ToArray();
+        void Check(string method, int arity, SourceSpan? span)
+        {
+            if (span.HasValue && world.GetMembers(method).OfType<IMethodSymbol>()
+                .Any(m => m.Parameters.Length == arity && !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL348", method + " already has a C# override.", span.Value);
+        }
+        Check("explanationIsVisible", 1, entities.FirstOrDefault(e => e.VisibleWhen != null)?.VisibleWhen?.Span);
+        Check("explanationIsVisibleForTextInput", 2, entities.FirstOrDefault(e => e.ExcludedExplanations.Count != 0)?.Span);
     }
 
     private void CheckPreparationOverrides(IReadOnlyList<DslDeclaration> declarations)

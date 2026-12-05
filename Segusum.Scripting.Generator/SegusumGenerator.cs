@@ -193,6 +193,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         EmitRoomValue(sb, declarations, binder.Model, "dynamicRoomName", "string", r => r.DynamicName);
         EmitRoomValue(sb, declarations, binder.Model, "getRoomCycle", "Cycle", r => r.RoomCycle);
         EmitObjectNames(sb, declarations, binder.Model);
+        EmitExplanationVisibility(sb, declarations, binder.Model);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -354,6 +355,43 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             EmitNameReturn(conditional.WhenTrue, model) + " : " + EmitNameReturn(conditional.WhenFalse, model) + ")",
         _ => Emit(expression, model, "string")
     };
+
+    private static void EmitExplanationVisibility(StringBuilder sb, IReadOnlyList<DslDeclaration> declarations, BoundModel model)
+    {
+        var entities = declarations.OfType<TextEntityDeclaration>()
+            .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start).ToArray();
+        var visible = entities.Where(e => e.VisibleWhen != null).ToArray();
+        if (visible.Length != 0)
+        {
+            EmitLine(sb, visible[0].Span);
+            sb.AppendLine(" public override bool explanationIsVisible(Explanation ex)\n {");
+            EmitDefaultLine(sb);
+            foreach (var entity in visible)
+            {
+                EmitLine(sb, entity.VisibleWhen!.Span);
+                sb.Append("  if (object.ReferenceEquals(ex, this.").Append(Name(entity.Name)).Append(")) return ")
+                    .Append(Emit(entity.VisibleWhen, model)).AppendLine(";");
+                EmitDefaultLine(sb);
+            }
+            sb.AppendLine("  return true;\n }"); EmitDefaultLine(sb);
+        }
+        var filtered = entities.Where(e => e.ExcludedExplanations.Count != 0).ToArray();
+        if (filtered.Length != 0)
+        {
+            EmitLine(sb, filtered[0].Span);
+            sb.AppendLine(" public override bool explanationIsVisibleForTextInput(TextInput ti, Explanation e)\n {");
+            EmitDefaultLine(sb);
+            foreach (var entity in filtered)
+            {
+                EmitLine(sb, entity.Span);
+                sb.Append("  if (object.ReferenceEquals(ti, this.").Append(Name(entity.Name)).AppendLine("))");
+                sb.Append("   return ").Append(string.Join(" && ", entity.ExcludedExplanations.Select(x =>
+                    "!object.ReferenceEquals(e, this." + Emit(x, model) + ")"))).AppendLine(";");
+                EmitDefaultLine(sb);
+            }
+            sb.AppendLine("  return true;\n }"); EmitDefaultLine(sb);
+        }
+    }
 
     private static void EmitHandler(StringBuilder sb, HandlerDeclaration handler, SourceProductionContext sp, BoundModel model)
     {

@@ -187,14 +187,33 @@ public static partial class DslParser
             var name = WordToken();
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<TextEntityPropertyDeclaration>();
+            DslExpression? visibleWhen = null;
+            var excluded = new List<IdentifierExpression>();
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("visible-when"))
+                {
+                    var visibilitySpan = Take().Span;
+                    var condition = ArgumentValue();
+                    if (visibleWhen != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate visible-when condition.", visibilitySpan));
+                    visibleWhen ??= condition;
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("exclude-exp"))
+                {
+                    Take();
+                    var target = WordToken();
+                    excluded.Add(new IdentifierExpression(target.Text, target.Span));
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 var property = WordToken(); Need("=");
                 properties.Add(new TextEntityPropertyDeclaration(property.Text, RootExpression(), property.Span));
                 RequireLineEnd(); SkipTerminators();
             }
+            var endSpan = Current.Span;
             Need("end");
-            return new TextEntityDeclaration(name.Text, keyword, properties, span) { NameSpan = name.Span };
+            return new TextEntityDeclaration(name.Text, keyword, properties, span)
+            { NameSpan = name.Span, EndSpan = endSpan, VisibleWhen = visibleWhen, ExcludedExplanations = excluded };
         }
         private ObjectiveDeclaration ParseObjective(SourceSpan span)
         {

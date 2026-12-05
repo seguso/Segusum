@@ -14,6 +14,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum migrate-object-names <names.cs> <objects.seg>... --output NEW_DIR");
+    Console.WriteLine("segusum migrate-explanation-visibility <visibility.cs> <explanations.seg> <text-inputs.seg> --output NEW_DIR");
     Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
@@ -191,6 +192,25 @@ if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnor
     if (!aspectResult.Succeeded) return 1;
     File.WriteAllText(aspectOutput, aspectResult.SegText);
     Console.WriteLine($"Migrated {aspectResult.Rooms.Count} room aspect blocks; comments={aspectResult.Comments}; round-trip OK. Preview only.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-explanation-visibility", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length != 6 || args[4] != "--output")
+    { Console.Error.WriteLine("Usage: migrate-explanation-visibility <visibility.cs> <explanations.seg> <text-inputs.seg> --output NEW_DIR"); return 2; }
+    var inputs = args.Skip(1).Take(3).Select(Path.GetFullPath).ToArray();
+    var directory = Path.GetFullPath(args[5]);
+    if (Directory.Exists(directory) || File.Exists(directory) ||
+        inputs.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != inputs.Length)
+    { Console.Error.WriteLine("Use distinct filenames and a new preview directory."); return 2; }
+    var sources = inputs.Select(p => new DslSource(p, File.ReadAllText(p))).ToArray();
+    var migration = CSharpToSegTranspiler.MigrateExplanationVisibility(sources[0], sources.Skip(1).ToArray());
+    foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!migration.Succeeded) return 1;
+    Directory.CreateDirectory(directory);
+    foreach (var file in migration.SegFiles) File.WriteAllText(Path.Combine(directory, file.Key), file.Value);
+    File.WriteAllText(Path.Combine(directory, Path.GetFileName(inputs[0])), migration.RemainingCSharp);
+    Console.WriteLine($"Explanation visibility: targets={migration.VisibleCount}; text-inputs={migration.FilterCount}; exclusions={migration.ExclusionCount}; AST round-trip OK. Preview only.");
     return 0;
 }
 if (string.Equals(args[0], "migrate-object-names", StringComparison.OrdinalIgnoreCase))

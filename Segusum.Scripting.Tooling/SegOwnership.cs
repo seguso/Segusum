@@ -165,6 +165,8 @@ public static class SegOwnership
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
             InvariantConditionsDeclaration => new[] { "invariantConditions" },
+            TextEntityDeclaration t => new[] { t.VisibleWhen != null ? "explanationIsVisible" : null,
+                t.ExcludedExplanations.Count != 0 ? "explanationIsVisibleForTextInput" : null }.OfType<string>(),
             ObjectDeclaration { DynamicName: not null } => new[] { "dynamicObjectName" },
             RoomDeclaration r => new[] { r.Preparation != null ? "prepareRoom" : null, r.DynamicName != null ? "dynamicRoomName" : null, r.RoomCycle != null ? "getRoomCycle" : null }.OfType<string>(),
             DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
@@ -498,7 +500,11 @@ public static class SegOwnership
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case InvariantConditionsDeclaration invariant: WalkStatements(invariant.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
-            case TextEntityDeclaration textEntity: Add(refs, textEntity.Name); foreach (var p in textEntity.Properties) AddExpression(p.Value, refs); break;
+            case TextEntityDeclaration textEntity:
+                Add(refs, textEntity.Name); foreach (var p in textEntity.Properties) AddExpression(p.Value, refs);
+                AddExpression(textEntity.VisibleWhen, refs);
+                foreach (var target in textEntity.ExcludedExplanations) AddExpression(target, refs);
+                break;
             case VisualDeclaration visual: Add(refs, visual.Name); foreach (var p in visual.Properties) AddExpression(p.Value, refs); break;
             case ObjectDeclaration entity:
                 Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs);

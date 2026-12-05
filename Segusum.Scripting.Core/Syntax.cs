@@ -49,6 +49,9 @@ public sealed record TextEntityPropertyDeclaration(string Name,DslExpression Val
 public sealed record TextEntityDeclaration(string Name,string Keyword,IReadOnlyList<TextEntityPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
+    public SourceSpan EndSpan { get; init; } = Span;
+    public DslExpression? VisibleWhen { get; init; }
+    public IReadOnlyList<IdentifierExpression> ExcludedExplanations { get; init; } = Array.Empty<IdentifierExpression>();
     public string RuntimeType => DslTextEntitySemantics.RuntimeType(Keyword);
 }
 public sealed record ObjectivePropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);

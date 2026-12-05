@@ -121,7 +121,11 @@ public sealed class DslDeclarationIndex
     {
         switch (node)
         {
-            case TextEntityDeclaration textEntity: foreach (var p in textEntity.Properties) yield return p.Value; break;
+            case TextEntityDeclaration textEntity:
+                foreach (var p in textEntity.Properties) yield return p.Value;
+                yield return textEntity.VisibleWhen;
+                foreach (var target in textEntity.ExcludedExplanations) yield return target;
+                break;
             case VisualDeclaration visual: foreach (var p in visual.Properties) yield return p.Value; break;
             case ObjectDeclaration entity:
                 foreach (var p in entity.Properties) yield return p.Value;
