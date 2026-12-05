@@ -18,9 +18,17 @@ public sealed class DslSourceStringExtractor
             foreach (var declaration in document.Declarations)
             {
                 if (declaration is ObjectDeclaration entity)
+                {
                     foreach (var property in entity.Properties)
                         if (DslObjectSemantics.IsTranslatable(property.Name))
                             Add(result, property.Value, relativePath, property.Value.Span.Line);
+                    if (entity.DynamicName != null)
+                    {
+                        Walk(entity.DynamicName.Body, result, relativePath);
+                        foreach (var literal in DslRoomSemantics.DynamicNameLiterals(entity.DynamicName.Body))
+                            Add(result, literal, relativePath, literal.Span.Line);
+                    }
+                }
                 if (declaration is TextEntityDeclaration textEntity)
                     foreach (var property in textEntity.Properties)
                         if (DslTextEntitySemantics.IsTranslatable(textEntity.Keyword, property.Name))

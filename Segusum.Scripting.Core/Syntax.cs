@@ -33,6 +33,8 @@ public sealed record ObjectPropertyDeclaration(string Name,DslExpression Value,S
 public sealed record ObjectDeclaration(string Name,bool IsCharacter,IReadOnlyList<ObjectPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
+    public SourceSpan EndSpan { get; init; } = Span;
+    public RoomValueBlock? DynamicName { get; init; }
     public string Keyword => IsCharacter ? "character" : "object";
     public string RuntimeType => IsCharacter ? "Character" : "LogicObj";
 }

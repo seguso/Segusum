@@ -132,8 +132,17 @@ public static partial class DslParser
             var name = WordToken();
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<ObjectPropertyDeclaration>();
+            RoomValueBlock? dynamicName = null;
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("dynamic-name"))
+                {
+                    var blockSpan = Take().Span;
+                    var block = new RoomValueBlock(ParseBody(true), blockSpan);
+                    if (dynamicName != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate dynamic-name block in object or character.", blockSpan));
+                    dynamicName ??= block;
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 var property = WordToken(); Need("=");
                 DslExpression value;
                 if (Is("-"))
@@ -155,8 +164,9 @@ public static partial class DslParser
                 properties.Add(new ObjectPropertyDeclaration(property.Text, value, property.Span));
                 RequireLineEnd(); SkipTerminators();
             }
+            var endSpan = Current.Span;
             Need("end");
-            return new ObjectDeclaration(name.Text, isCharacter, properties, span) { NameSpan = name.Span };
+            return new ObjectDeclaration(name.Text, isCharacter, properties, span) { NameSpan = name.Span, EndSpan = endSpan, DynamicName = dynamicName };
         }
         private VisualDeclaration ParseVisual(SourceSpan span, bool isAlternatePosition)
         {

@@ -165,6 +165,7 @@ public static class SegOwnership
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
             InvariantConditionsDeclaration => new[] { "invariantConditions" },
+            ObjectDeclaration { DynamicName: not null } => new[] { "dynamicObjectName" },
             RoomDeclaration r => new[] { r.Preparation != null ? "prepareRoom" : null, r.DynamicName != null ? "dynamicRoomName" : null, r.RoomCycle != null ? "getRoomCycle" : null }.OfType<string>(),
             DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
             PrepareDialogDeclaration => new[] { "prepareDialog" },
@@ -499,7 +500,10 @@ public static class SegOwnership
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
             case TextEntityDeclaration textEntity: Add(refs, textEntity.Name); foreach (var p in textEntity.Properties) AddExpression(p.Value, refs); break;
             case VisualDeclaration visual: Add(refs, visual.Name); foreach (var p in visual.Properties) AddExpression(p.Value, refs); break;
-            case ObjectDeclaration entity: Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs); break;
+            case ObjectDeclaration entity:
+                Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs);
+                if (entity.DynamicName != null) WalkStatements(entity.DynamicName.Body, cycles, scenes, refs);
+                break;
             case ObjectiveDeclaration goal: Add(refs, goal.Name); foreach (var p in goal.Properties) AddExpression(p.Value, refs); break;
             case RoomDeclaration room:
                 Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);

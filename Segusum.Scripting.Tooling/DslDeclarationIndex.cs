@@ -123,7 +123,10 @@ public sealed class DslDeclarationIndex
         {
             case TextEntityDeclaration textEntity: foreach (var p in textEntity.Properties) yield return p.Value; break;
             case VisualDeclaration visual: foreach (var p in visual.Properties) yield return p.Value; break;
-            case ObjectDeclaration entity: foreach (var p in entity.Properties) yield return p.Value; break;
+            case ObjectDeclaration entity:
+                foreach (var p in entity.Properties) yield return p.Value;
+                if (entity.DynamicName != null) foreach (var x in entity.DynamicName.Body) yield return x;
+                break;
             case ObjectiveDeclaration goal: foreach (var p in goal.Properties) yield return p.Value; break;
             case RoomDeclaration r:
                 foreach (var p in r.Properties) yield return p.Value;

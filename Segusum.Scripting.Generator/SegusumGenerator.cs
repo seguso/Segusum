@@ -192,6 +192,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         EmitRoomPreparation(sb, declarations, binder.Model);
         EmitRoomValue(sb, declarations, binder.Model, "dynamicRoomName", "string", r => r.DynamicName);
         EmitRoomValue(sb, declarations, binder.Model, "getRoomCycle", "Cycle", r => r.RoomCycle);
+        EmitObjectNames(sb, declarations, binder.Model);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -325,6 +326,35 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         sb.AppendLine("  return null;\n }"); EmitDefaultLine(sb);
     }
 
+    private static void EmitObjectNames(StringBuilder sb, IReadOnlyList<DslDeclaration> declarations, BoundModel model)
+    {
+        var objects = declarations.OfType<ObjectDeclaration>().Where(x => x.DynamicName != null)
+            .OrderBy(x => x.Span.Path, StringComparer.Ordinal).ThenBy(x => x.Span.Start).ToArray();
+        if (objects.Length == 0) return;
+        EmitLine(sb, objects[0].DynamicName!.Span);
+        sb.AppendLine(" public override string dynamicObjectName(LogicObj __segObjectTarget, bool withArticle, bool isForDialog)");
+        sb.AppendLine(" {"); EmitDefaultLine(sb);
+        foreach (var entity in objects)
+        {
+            var block = entity.DynamicName!;
+            EmitLine(sb, block.Span);
+            sb.Append("  if (object.ReferenceEquals(__segObjectTarget, this.").Append(Name(entity.Name)).AppendLine("))\n  {");
+            EmitDefaultLine(sb);
+            foreach (var statement in block.Body) EmitStatement(sb, statement, "   ", null, model, "string", translateNameReturn: true);
+            sb.AppendLine("  }"); EmitDefaultLine(sb);
+        }
+        sb.AppendLine("  return null;\n }"); EmitDefaultLine(sb);
+    }
+
+    private static string EmitNameReturn(DslExpression expression, BoundModel model) => expression switch
+    {
+        LiteralExpression literal when DslLiteralSemantics.IsStringLiteral(literal) => Emit(literal, model) + ".translatable()",
+        ParenthesizedExpression grouped => "(" + EmitNameReturn(grouped.Expression, model) + ")",
+        ConditionalExpression conditional => "(" + Emit(conditional.Condition, model) + " ? " +
+            EmitNameReturn(conditional.WhenTrue, model) + " : " + EmitNameReturn(conditional.WhenFalse, model) + ")",
+        _ => Emit(expression, model, "string")
+    };
+
     private static void EmitHandler(StringBuilder sb, HandlerDeclaration handler, SourceProductionContext sp, BoundModel model)
     {
         EmitLine(sb, handler.Span);
@@ -356,7 +386,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         if (condition != null) { sb.Append(", x =>\n"); EmitLine(sb, condition.Span); sb.AppendLine("("); sb.Append(Emit(condition, model)).AppendLine(")"); EmitDefaultLine(sb); }
         sb.Append(", x => {\n"); EmitDefaultLine(sb); foreach (var statement in body) EmitStatement(sb, statement, indent + "  ", null, model); sb.Append("#line hidden\n").Append(indent).AppendLine("});"); EmitDefaultLine(sb);
     }
-    private static void EmitStatement(StringBuilder sb, DslStatement statement, string indent, string? input, BoundModel model, string? expectedReturnType = null)
+    private static void EmitStatement(StringBuilder sb, DslStatement statement, string indent, string? input, BoundModel model, string? expectedReturnType = null, bool translateNameReturn = false)
     {
         EmitLine(sb, statement.Span);
         switch (statement)
@@ -372,12 +402,12 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             case ForStatement f:
                 sb.Append(indent).Append("foreach (var ").Append(Name(f.ItemName)).Append(" in ").Append(Emit(f.Collection, model)).AppendLine(")");
                 sb.Append(indent).AppendLine("{");
-                foreach (var child in f.Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType);
+                foreach (var child in f.Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType, translateNameReturn);
                 sb.Append(indent).AppendLine("}");
                 break;
             case ReturnStatement r:
                 sb.Append(indent).Append("return");
-                if (r.Expression != null) sb.Append(' ').Append(Emit(r.Expression, model, expectedReturnType));
+                if (r.Expression != null) sb.Append(' ').Append(translateNameReturn ? EmitNameReturn(r.Expression, model) : Emit(r.Expression, model, expectedReturnType));
                 sb.AppendLine(";");
                 break;
             case CallStatement c: sb.Append(indent).Append(Emit(c.Expression, model)).AppendLine(";"); break;
@@ -399,13 +429,13 @@ public sealed class SegusumGenerator : IIncrementalGenerator
                 sb.Append(indent).Append("using (namedCutScene(").Append(EmitIdentifier(n.Id, model));
                 if (n.Arguments.Count != 0) sb.Append(", ").Append(string.Join(", ", n.Arguments.Select(x => Emit(x, model))));
                 sb.AppendLine("))"); sb.Append(indent).AppendLine("{");
-                foreach (var child in n.Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType);
+                foreach (var child in n.Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType, translateNameReturn);
                 sb.Append(indent).AppendLine("}"); break;
             case NextCycleStatement n: sb.Append(indent).Append("execNextInCycle(").Append(Emit(n.Cycle, model)).AppendLine(");"); break;
             case AddCycleElementStatement a: EmitAdd(sb, a.Cycle, a.Id, a.Important, a.Repeat, a.Condition, a.Body, a.Span, default, indent, model); break;
             case IfStatement i:
-                for (var index = 0; index < i.Branches.Count; index++) { sb.Append(indent).Append(index == 0 ? "if (" : "else if (").Append(Emit(i.Branches[index].Condition, model)).AppendLine(")\n" + indent + "{"); foreach (var child in i.Branches[index].Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType); sb.Append(indent).AppendLine("}"); }
-                if (i.ElseBody != null) { sb.Append(indent).AppendLine("else\n" + indent + "{"); foreach (var child in i.ElseBody) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType); sb.Append(indent).AppendLine("}"); } break;
+                for (var index = 0; index < i.Branches.Count; index++) { sb.Append(indent).Append(index == 0 ? "if (" : "else if (").Append(Emit(i.Branches[index].Condition, model)).AppendLine(")\n" + indent + "{"); foreach (var child in i.Branches[index].Body) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType, translateNameReturn); sb.Append(indent).AppendLine("}"); }
+                if (i.ElseBody != null) { sb.Append(indent).AppendLine("else\n" + indent + "{"); foreach (var child in i.ElseBody) EmitStatement(sb, child, indent + "  ", input, model, expectedReturnType, translateNameReturn); sb.Append(indent).AppendLine("}"); } break;
             case MakesNoSenseStatement when input != null: sb.Append(indent).Append(input).AppendLine(".makesNoSenseAtThisTime = true;"); break;
             case FinishGameStatement when input != null: sb.Append(indent).Append(input).AppendLine(".gameFinished = true;"); break;
             case DoNotAdvanceTimeStatement when input != null: sb.Append(indent).Append(input).AppendLine(".timeMustAdvance = false;"); break;
@@ -525,6 +555,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         StartGameDeclaration s => FindNested(s.Body),
         StartStateDeclaration s => FindNested(s.Body),
         InvariantConditionsDeclaration s => FindNested(s.Body),
+        ObjectDeclaration { DynamicName: { } name } => FindNested(name.Body),
         RoomDeclaration r => FindNested(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNested(a.Body),
         PrepareDialogDeclaration a => FindNested(a.Body),
@@ -548,6 +579,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         StartGameDeclaration s => FindNamedCutscenes(s.Body),
         StartStateDeclaration s => FindNamedCutscenes(s.Body),
         InvariantConditionsDeclaration s => FindNamedCutscenes(s.Body),
+        ObjectDeclaration { DynamicName: { } name } => FindNamedCutscenes(name.Body),
         RoomDeclaration r => FindNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
         PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),
