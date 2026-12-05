@@ -1450,6 +1450,8 @@ public sealed class DslBinder
         var key = NormalizeKey(statement.Id);
         if (explicitNamedCutscenes.TryGetValue(key, out var declaration))
         {
+            if (Name(statement.Id) != Name(declaration.Name))
+                Report("SEGDSL350", "named-cutscene must use its explicit declaration's exact name.", statement.IdSpan);
             var property = declaration.Properties.FirstOrDefault(p => p.Name == "title");
             if (property != null && DslRoomSemantics.TryGetString(property.Value, out var title) &&
                 DslRoomSemantics.TryGetString(statement.Title, out var inlineTitle) &&

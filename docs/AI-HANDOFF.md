@@ -289,3 +289,7 @@ Approved exp-group, exp-family, exp-context, exclude-exp-from-objectives and def
 ## Tranche 16A — conservative existing-syntax helper migration
 
 Selective private helper preview using existing statement emitter and helper verification. Public API is preserved by leaving public/protected/static/override methods in C#; no new syntax. Unsupported/uncertified functions remain untouched, including lambda/cycle construction, using and ref calls. Actual migration count is determined locally by the preview; do not force conversion of the entire inventory. Residual AST/comment audit, deterministic preview, translation audit and consumer compilation required. Public test fixtures synthetic only.
+
+## Explicit named cutscene IDs
+
+Approved named-cutscene-id blocks with mandatory serId and title. Explicit declaration uses original private runtime field shape and stable ID, leaves C# calls and existing inline cutscene grammar intact, and rejects duplicate stable IDs and conflicting titles. Reuse existing selective entity migration for remaining authored fields, preserving comments and unrelated members. Public tests use synthetic examples only. Consumer must validate local compilation and translation set before applying.

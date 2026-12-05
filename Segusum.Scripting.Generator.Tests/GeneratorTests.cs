@@ -974,6 +974,126 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string ExplicitNamedCutsceneFixture = """
+        world game
+        named-cutscene-id sampleScene:
+            serId = "historical-scene-id"
+            title = "Sample scene"
+        end
+        def wasSampleSeen ret bool:
+            ret (namedCutSceneIsSeen sampleScene)
+        end
+        def playSample:
+            named-cutscene sampleScene "Sample scene" curRoom:
+                nar "Sample narration"
+            end
+        end
+        def playImplicit:
+            named-cutscene anotherScene "Another scene" curRoom:
+                nar "Other narration"
+            end
+        end
+        """;
+
+    [Fact]
+    public void ExplicitNamedCutsceneIds_GenerateSingleFieldAndPreserveHistoricalId()
+    {
+        var result = Run(ExplicitNamedCutsceneFixture, "public NamedCutSceneId GetSample() => sampleScene;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var field = Assert.Single(result.Compilation.GetTypeByMetadataName("Demo.World")!.GetMembers("sampleScene").OfType<IFieldSymbol>());
+        Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+        Assert.False(field.IsStatic);
+        Assert.Equal("Seg.NamedCutSceneId", field.Type.ToDisplayString());
+        var generated = Generated(result);
+        Assert.Contains("serId = \"historical-scene-id\", titleUntranslated = \"Sample scene\".translatable()", generated);
+        Assert.Contains("public NamedCutSceneId anotherScene", generated);
+        Assert.Contains("using (namedCutScene(sampleScene, curRoom))", generated);
+        var tree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(tree, tree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", ExplicitNamedCutsceneFixture) });
+        var definition = workspace.GetDefinition("test.seg", 2, 20);
+        Assert.NotNull(definition);
+        Assert.Equal("named-cutscene-id", definition!.DslSymbol!.Kind);
+        var rename = workspace.RenameSymbol("test.seg", 2, 20, "renamedScene");
+        Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+        Assert.Contains(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == 10);
+        Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && e.Span.Line == 3);
+    }
+
+    [Fact]
+    public void ExplicitNamedCutsceneIds_RequireBothPropertiesAndRejectCollisions()
+    {
+        var fixture = ExplicitNamedCutsceneFixture.Replace("\r\n", "\n");
+        foreach (var (source, expected) in new[]
+        {
+            (fixture.Replace("    serId = \"historical-scene-id\"\n", ""), "Missing required named-cutscene-id property 'serId'"),
+            (fixture.Replace("    title = \"Sample scene\"\n", ""), "Missing required named-cutscene-id property 'title'"),
+            (fixture.Replace("serId = \"historical-scene-id\"", "serId = 42"), "require constant strings"),
+            (fixture.Replace("serId = \"historical-scene-id\"", "serId = \"\""), "serId must not be empty"),
+            (fixture.Replace("title = \"Sample scene\"", "title = \"Different title\""), "title differs"),
+            (fixture.Replace("historical-scene-id", "anotherScene"), "Duplicate NamedCutSceneId serId"),
+            (fixture + "\nnamed-cutscene-id secondScene:\n    serId = \"historical-scene-id\"\n    title = \"Second\"\nend\n", "Duplicate NamedCutSceneId serId"),
+            (fixture + "\nnamed-cutscene-id sampleScene:\n    serId = \"other-id\"\n    title = \"Second\"\nend\n", "Duplicate named-cutscene-id declaration")
+        })
+        {
+            Assert.NotEqual(fixture, source);
+            var diagnostics = Run(source).Diagnostics;
+            Assert.Contains(diagnostics, d => d.GetMessage().Contains(expected, StringComparison.Ordinal));
+        }
+        Assert.Contains(Run(fixture, "private NamedCutSceneId sampleScene = new();").Diagnostics,
+            d => d.GetMessage().Contains("Invalid or colliding named-cutscene-id"));
+        Assert.Contains(Run(fixture, "private NamedCutSceneId previousScene = new() { serId = \"historical-scene-id\" };").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate NamedCutSceneId serId"));
+    }
+
+    [Fact]
+    public void ExplicitNamedCutsceneIds_MigrateOnlySelectedFieldsAndTranslatedTitles()
+    {
+        const string input = """
+            partial class World
+            {
+                // named scene comment
+                NamedCutSceneId sampleScene = new NamedCutSceneId
+                {
+                    serId = "historical-scene-id",
+                    // preserve title comment
+                    titleUntranslated = "Sample scene".translatable()
+                };
+                private int retained = 1;
+                // unrelated comment
+                private bool alreadySeen() { return namedCutSceneIsSeen(sampleScene); }
+            }
+            """;
+        var migrated = ObjectDeclarationMigration.MigrateNamedCutsceneIds("Objects.cs", input, "game");
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(1, migrated.Count);
+        var seg = migrated.SegFiles["NamedCutScenes.seg"];
+        Assert.Contains("named-cutscene-id sampleScene:", seg);
+        Assert.Contains("serId = \"historical-scene-id\"", seg);
+        Assert.Contains("title = \"Sample scene\"", seg);
+        Assert.Contains("// preserve title comment", seg);
+        Assert.Contains("private int retained = 1;", migrated.RemainingCSharp);
+        Assert.Contains("namedCutSceneIsSeen(sampleScene)", migrated.RemainingCSharp);
+        Assert.Contains("// unrelated comment", migrated.RemainingCSharp);
+        Assert.DoesNotContain("NamedCutSceneId sampleScene", migrated.RemainingCSharp);
+        AssertGeneratedCompilationSucceeds(Run(seg, "private bool alreadySeen() => namedCutSceneIsSeen(sampleScene);"));
+        Assert.False(ObjectDeclarationMigration.MigrateNamedCutsceneIds("Objects.cs", input.Replace(".translatable()", ""), "game").Succeeded);
+        var again = ObjectDeclarationMigration.MigrateNamedCutsceneIds("Objects.cs", input, "game");
+        Assert.Equal(seg, again.SegFiles["NamedCutScenes.seg"]);
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+        var directory = Path.Combine(Path.GetTempPath(), "seg-named-cutscene-ids-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "NamedCutScenes.seg"), seg);
+            Assert.Equal("Sample scene", Assert.Single(new Segusum.Translator.Core.DslSourceStringExtractor().Extract(directory)).Value);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     [Fact]
     public void PrivateHelpers_SelectiveMigrationPreservesSignaturesAndResidual()
     {

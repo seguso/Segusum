@@ -688,3 +688,16 @@ Context conditions are evaluated dynamically via the existing callback, not at i
 ## Selective helper migration (16A)
 
 `migrate-private-helpers FUNCTIONS.seg HELPERS.cs... --output NEW_DIR` appends only verified existing-syntax private instance helpers to an existing functions-only SEG document. The original C# method body is removed only after the existing helper verifier and parser certify its translation. Public/protected/override/static methods, overloads, lambdas, using blocks, local functions and by-reference arguments stay in C#. Unsupported constructs are reported individually, not converted partially. The residual C# member and comment inventory and combined SEG AST are checked. Exterior comments remain in C#, interior comments move once to the beginning of their function. No grammar, generator or runtime changes. A consumer build and translation audit are still necessary before committing the actual migration.
+
+## Explicit named cutscene IDs
+
+```seg
+named-cutscene-id exampleScene:
+    serId = "historical-scene-id"
+    title = "Example scene"
+end
+```
+
+Both properties are mandatory constant strings. The title is implicitly translated; serId is not. The explicit declaration generates one private NamedCutSceneId field, preserving the historic save identity independently of the symbol name. Existing inline named-cutscene blocks and C# calls retain their syntax. If an inline block uses an explicitly declared ID, it reuses that field and its existing quoted title must match; no second field is created. Inline-only declarations continue to work as before. Cross-language navigation and rename apply to the explicit field, never to the serId literal.
+
+`migrate-named-cutscene-ids OBJECTS.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` selectively migrates constant private NamedCutSceneId initializers with explicitly translated titles, using the existing entity migration and comment/AST verification. Other declarations remain unchanged.
