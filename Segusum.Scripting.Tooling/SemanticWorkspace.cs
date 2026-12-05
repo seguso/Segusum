@@ -251,11 +251,11 @@ public sealed class DslSemanticWorkspace
             .Select(x => x.First())
             .Select(x => new SemanticReference(definition.DisplayName, new SemanticLocation(x.Path, NormalizeDslSpan(x), x.ReferenceKind), x.CSharpSymbol, x.DslSymbol))
             .ToList();
-        if (definition.DslSymbol is { Kind: "room" } roomIdentity)
+        if (definition.DslSymbol is { Kind: "room" or "objective" } roomIdentity)
         {
-            var field = GetGeneratedRoomField(roomIdentity);
+            var field = GetGeneratedEntityField(roomIdentity);
             if (field != null)
-                dsl.AddRange(RoomCSharpReferences(field, cancellationToken)
+                dsl.AddRange(EntityCSharpReferences(field, cancellationToken)
                     .Select(span => new SemanticReference(definition.DisplayName,
                         new SemanticLocation(span.Path, span, "csharp-reference"), field, roomIdentity)));
         }
@@ -310,8 +310,8 @@ public sealed class DslSemanticWorkspace
         }
         if (sourceReference?.CSharpSymbol != null)
         {
-            var roomDefinition = RoomDefinitionForGeneratedField(sourceReference.CSharpSymbol);
-            if (roomDefinition != null) return Finish(roomDefinition, "generated-room");
+            var roomDefinition = EntityDefinitionForGeneratedField(sourceReference.CSharpSymbol);
+            if (roomDefinition != null) return Finish(roomDefinition, "generated-entity");
             var location = sourceReference.CSharpSymbol.Locations.FirstOrDefault() ?? Location.None;
             return Finish(new SemanticDefinition(sourceReference.CSharpSymbol.Name, ToLocation(location), sourceReference.CSharpSymbol, null), "csharp-reference");
         }
@@ -325,7 +325,7 @@ public sealed class DslSemanticWorkspace
         var node = tree.GetRoot().FindToken(position).Parent!;
         var symbol = semanticModel.GetSymbolInfo(node).Symbol ?? GetDeclaredSymbol(semanticModel, node);
         if (symbol == null) return Finish(null, "no-symbol");
-        return Finish(RoomDefinitionForGeneratedField(symbol) ??
+        return Finish(EntityDefinitionForGeneratedField(symbol) ??
             new SemanticDefinition(symbol.Name, ToLocation(symbol.Locations.FirstOrDefault() ?? Location.None), symbol, null), "csharp-tree");
     }
 
@@ -354,8 +354,8 @@ public sealed class DslSemanticWorkspace
                 new DslDiagnostic("SEGTOOL006", $"Cannot rename '{definition.DisplayName}' to '{newName}': a {collision.Kind} symbol with that identity already exists.", definition.Location.Span)
             });
         }
-        if (definition.DslSymbol is { Kind: "room" } roomIdentity)
-            return RenameRoom(definition, roomIdentity, newName, cancellationToken);
+        if (definition.DslSymbol is { Kind: "room" or "objective" } roomIdentity)
+            return RenameEntity(definition, roomIdentity, newName, cancellationToken);
         var dslReferenceTimer = Stopwatch.StartNew();
         var references = GetDslReferences(definition);
         dslReferenceTimer.Stop();
@@ -426,20 +426,20 @@ public sealed class DslSemanticWorkspace
             : new RenameResult(Array.Empty<WorkspaceTextEdit>(), validation);
     }
 
-    private IFieldSymbol? GetGeneratedRoomField(DslSymbolIdentity identity)
+    private IFieldSymbol? GetGeneratedEntityField(DslSymbolIdentity identity)
         => world.GetMembers(identity.Name).OfType<IFieldSymbol>()
-            .FirstOrDefault(f => f.Type.ToDisplayString() == "Seg.Room" && SegusumGeneratedSource.IsGenerated(f));
+            .FirstOrDefault(f => f.Type.ToDisplayString() == (identity.Kind == "objective" ? "Seg.Objective" : "Seg.Room") && SegusumGeneratedSource.IsGenerated(f));
 
-    private SemanticDefinition? RoomDefinitionForGeneratedField(ISymbol symbol)
+    private SemanticDefinition? EntityDefinitionForGeneratedField(ISymbol symbol)
     {
         if (symbol is not IFieldSymbol field || !SegusumGeneratedSource.IsGenerated(field) ||
             !SymbolEqualityComparer.Default.Equals(field.ContainingType, world)) return null;
-        if (!model.DslSymbolsByName.TryGetValue(field.Name, out var identity) || identity.Kind != "room" ||
+        if (!model.DslSymbolsByName.TryGetValue(field.Name, out var identity) || identity.Kind is not ("room" or "objective") ||
             !model.DslDefinitions.TryGetValue(identity, out var span)) return null;
         return new SemanticDefinition(identity.Name, new SemanticLocation(span.Path, span, "dsl-definition"), null, identity);
     }
 
-    private IReadOnlyList<SourceSpan> RoomCSharpReferences(IFieldSymbol field, CancellationToken cancellationToken)
+    private IReadOnlyList<SourceSpan> EntityCSharpReferences(IFieldSymbol field, CancellationToken cancellationToken)
     {
         var result = new List<SourceSpan>();
         foreach (var tree in compilation.SyntaxTrees.Where(t => !SegusumGeneratedSource.IsGenerated(t)))
@@ -456,21 +456,21 @@ public sealed class DslSemanticWorkspace
         return result;
     }
 
-    private RenameResult RenameRoom(SemanticDefinition definition, DslSymbolIdentity identity,
+    private RenameResult RenameEntity(SemanticDefinition definition, DslSymbolIdentity identity,
         string newName, CancellationToken cancellationToken)
     {
         RenameResult Failure(string reason) => new(Array.Empty<WorkspaceTextEdit>(),
             new[] { new DslDiagnostic("SEGTOOL007", reason, definition.Location.Span) });
         if (newName == identity.Name) return new(Array.Empty<WorkspaceTextEdit>(), Array.Empty<DslDiagnostic>());
-        var field = GetGeneratedRoomField(identity);
+        var field = GetGeneratedEntityField(identity);
         // Never return a SEG-only rename when the C# references cannot be verified.
-        if (field == null) return Failure("Build the world before renaming a room; its generated C# field is not available.");
+        if (field == null) return Failure("Build the world before renaming an entity; its generated C# field is not available.");
         if (world.GetMembers(newName).Length != 0)
-            return Failure("The new room name collides with an existing C# member.");
+            return Failure("The new entity name collides with an existing C# member.");
         var edits = GetDslReferences(definition).Where(r => r.Location.Language == "Segusum")
             .Select(r => new WorkspaceTextEdit(r.Location.Path, r.Location.Span, newName))
             .Append(new WorkspaceTextEdit(definition.Location.Path, definition.Location.Span, newName))
-            .Concat(RoomCSharpReferences(field, cancellationToken).Select(span => new WorkspaceTextEdit(span.Path, span, newName)))
+            .Concat(EntityCSharpReferences(field, cancellationToken).Select(span => new WorkspaceTextEdit(span.Path, span, newName)))
             .DistinctBy(e => (e.Path, e.Span.Start)).ToArray();
         var updated = compilation;
         var changedTrees = new List<(SyntaxTree Tree, WorkspaceTextEdit[] Edits)>();
@@ -497,12 +497,12 @@ public sealed class DslSemanticWorkspace
         }
         var targetWorld = updated.GetTypeByMetadataName(world.ToDisplayString());
         var target = targetWorld?.GetMembers(newName).OfType<IFieldSymbol>().SingleOrDefault();
-        if (targetWorld == null || target == null) return Failure("Cannot validate the renamed room field.");
+        if (targetWorld == null || target == null) return Failure("Cannot validate the renamed entity field.");
         var oldErrors = compilation.GetDiagnostics(cancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error)
             .GroupBy(d => d.Id).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         if (updated.GetDiagnostics(cancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error)
             .GroupBy(d => d.Id).Any(g => !oldErrors.TryGetValue(g.Key, out var count) || g.Count() > count))
-            return Failure("Renaming the room introduces C# compilation errors.");
+            return Failure("Renaming the entity introduces C# compilation errors.");
         // Check for silent capture by a local or a different member.
         foreach (var (tree, changes) in changedTrees)
         {
