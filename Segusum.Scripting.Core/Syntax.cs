@@ -35,6 +35,9 @@ public sealed record ObjectDeclaration(string Name,bool IsCharacter,IReadOnlyLis
     public SourceSpan NameSpan { get; init; } = Span;
     public SourceSpan EndSpan { get; init; } = Span;
     public RoomValueBlock? DynamicName { get; init; }
+    public IdentifierExpression? CustomExplanations { get; init; }
+    public IReadOnlyList<IdentifierExpression> ExcludedExplanations { get; init; } = Array.Empty<IdentifierExpression>();
+    public IReadOnlyList<ExpContextBlock> ExplanationContexts { get; init; } = Array.Empty<ExpContextBlock>();
     public string Keyword => IsCharacter ? "character" : "object";
     public string RuntimeType => IsCharacter ? "Character" : "LogicObj";
 }
@@ -52,13 +55,29 @@ public sealed record TextEntityDeclaration(string Name,string Keyword,IReadOnlyL
     public SourceSpan EndSpan { get; init; } = Span;
     public DslExpression? VisibleWhen { get; init; }
     public IReadOnlyList<IdentifierExpression> ExcludedExplanations { get; init; } = Array.Empty<IdentifierExpression>();
+    public IdentifierExpression? Continuations { get; init; }
+    public IdentifierExpression? CorrectExplanation { get; init; }
     public string RuntimeType => DslTextEntitySemantics.RuntimeType(Keyword);
 }
 public sealed record ObjectivePropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record ObjectiveDeclaration(string Name,IReadOnlyList<ObjectivePropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
+    public SourceSpan EndSpan { get; init; } = Span;
+    public IdentifierExpression? CustomExplanations { get; init; }
+    public IReadOnlyList<IdentifierExpression> ExcludedExplanations { get; init; } = Array.Empty<IdentifierExpression>();
 }
+public sealed record ExpGroupDeclaration(string Name, IReadOnlyList<IdentifierExpression> Members, bool Global, DslExpression? Intro, SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+}
+public sealed record ExpFamilyDeclaration(string Name, IReadOnlyList<IdentifierExpression> Members, SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+}
+public sealed record ExpContextBlock(IdentifierExpression Family, DslExpression? Condition, IdentifierExpression? Group, DslExpression? Intro, SourceSpan Span) : DslNode(Span);
+public sealed record ExpObjectiveExclusionDeclaration(IdentifierExpression Explanation, IReadOnlyList<IdentifierExpression> Exceptions, SourceSpan Span) : DslDeclaration(Span);
+public sealed record DefaultTextInputExpGroupDeclaration(IdentifierExpression Group, SourceSpan Span) : DslDeclaration(Span);
 public sealed record RoomPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record RoomValueBlock(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);
 public sealed record PrepareRoomBlock(DslExpression? Condition,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);

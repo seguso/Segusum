@@ -91,6 +91,10 @@ public static partial class DslParser
                 {
                     case "default-prepare-room": result.Add(new DefaultPrepareRoomDeclaration(ParseBody(true), span)); break;
                     case "prepare-dialog": result.Add(new PrepareDialogDeclaration(ParseBody(true), span)); break;
+                    case "exp-group": result.Add(ParseExpGroup(span)); break;
+                    case "exp-family": result.Add(ParseExpFamily(span)); break;
+                    case "exclude-exp-from-objectives": result.Add(ParseExpObjectiveExclusion(span)); break;
+                    case "default-text-input-exp-group": result.Add(new DefaultTextInputExpGroupDeclaration(ReferenceToken(), span)); break;
                     case "object": result.Add(ParseObject(span, false)); break;
                     case "character": result.Add(ParseObject(span, true)); break;
                     case "aspect": result.Add(ParseVisual(span, false)); break;
@@ -127,14 +131,122 @@ public static partial class DslParser
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
         }
+        private IdentifierExpression ReferenceToken()
+        {
+            var token = WordToken();
+            return new IdentifierExpression(token.Text, token.Span);
+        }
+        private ExpGroupDeclaration ParseExpGroup(SourceSpan span)
+        {
+            var name = WordToken(); Need(":"); RequireLineEnd(); SkipTerminators();
+            var members = new List<IdentifierExpression>();
+            var global = false; var globalSeen = false;
+            DslExpression? intro = null;
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                if (Is("global"))
+                {
+                    var property = Take(); Need("=");
+                    if (globalSeen) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate exp-group global property.", property.Span));
+                    globalSeen = true;
+                    if (Is("true") || Is("false")) global = Take().Text == "true";
+                    else { Error("exp-group global requires true or false."); RecoverLine(); }
+                }
+                else if (Is("intro"))
+                {
+                    var property = Take(); Need("="); var value = ArgumentValue();
+                    if (intro != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate exp-group intro.", property.Span));
+                    intro ??= value;
+                }
+                else members.Add(ReferenceToken());
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ExpGroupDeclaration(name.Text, members, global, intro, span) { NameSpan = name.Span };
+        }
+        private ExpFamilyDeclaration ParseExpFamily(SourceSpan span)
+        {
+            var name = WordToken(); Need(":"); RequireLineEnd(); SkipTerminators();
+            var members = new List<IdentifierExpression>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                members.Add(ReferenceToken()); RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ExpFamilyDeclaration(name.Text, members, span) { NameSpan = name.Span };
+        }
+        private ExpObjectiveExclusionDeclaration ParseExpObjectiveExclusion(SourceSpan span)
+        {
+            var explanation = ReferenceToken(); Need(":"); RequireLineEnd(); SkipTerminators();
+            var exceptions = new List<IdentifierExpression>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                Need("except"); exceptions.Add(ReferenceToken()); RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ExpObjectiveExclusionDeclaration(explanation, exceptions, span);
+        }
+        private ExpContextBlock ParseExpContext(SourceSpan span)
+        {
+            var family = ReferenceToken(); Need(":"); RequireLineEnd(); SkipTerminators();
+            DslExpression? condition = null, intro = null;
+            IdentifierExpression? group = null;
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken();
+                switch (property.Text)
+                {
+                    case "when":
+                        var guard = ArgumentValue();
+                        if (condition != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate exp-context when.", property.Span));
+                        condition ??= guard; break;
+                    case "group":
+                        Need("="); var reference = ReferenceToken();
+                        if (group != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate exp-context group.", property.Span));
+                        group ??= reference; break;
+                    case "intro":
+                        Need("="); var value = ArgumentValue();
+                        if (intro != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate exp-context intro.", property.Span));
+                        intro ??= value; break;
+                    default: Error("Unknown exp-context property '" + property.Text + "'."); RecoverLine(); break;
+                }
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ExpContextBlock(family, condition, group, intro, span);
+        }
+        private IdentifierExpression? ParseUniqueLink(IdentifierExpression? current, string property)
+        {
+            var token = Take(); Need("="); var value = ReferenceToken();
+            if (current != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate " + property + ".", token.Span));
+            return current ?? value;
+        }
         private ObjectDeclaration ParseObject(SourceSpan span, bool isCharacter)
         {
             var name = WordToken();
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<ObjectPropertyDeclaration>();
             RoomValueBlock? dynamicName = null;
+            IdentifierExpression? custom = null;
+            var excluded = new List<IdentifierExpression>();
+            var contexts = new List<ExpContextBlock>();
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("CustomExplanations"))
+                {
+                    custom = ParseUniqueLink(custom, "CustomExplanations");
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("exclude-exp"))
+                {
+                    Take(); excluded.Add(ReferenceToken());
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("exp-context"))
+                {
+                    contexts.Add(ParseExpContext(Take().Span));
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 if (Is("dynamic-name"))
                 {
                     var blockSpan = Take().Span;
@@ -166,7 +278,9 @@ public static partial class DslParser
             }
             var endSpan = Current.Span;
             Need("end");
-            return new ObjectDeclaration(name.Text, isCharacter, properties, span) { NameSpan = name.Span, EndSpan = endSpan, DynamicName = dynamicName };
+            return new ObjectDeclaration(name.Text, isCharacter, properties, span)
+            { NameSpan = name.Span, EndSpan = endSpan, DynamicName = dynamicName,
+                CustomExplanations = custom, ExcludedExplanations = excluded, ExplanationContexts = contexts };
         }
         private VisualDeclaration ParseVisual(SourceSpan span, bool isAlternatePosition)
         {
@@ -188,9 +302,20 @@ public static partial class DslParser
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<TextEntityPropertyDeclaration>();
             DslExpression? visibleWhen = null;
+            IdentifierExpression? continuations = null, correct = null;
             var excluded = new List<IdentifierExpression>();
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("Continuations"))
+                {
+                    continuations = ParseUniqueLink(continuations, "Continuations");
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("tiCorrectExplanation"))
+                {
+                    correct = ParseUniqueLink(correct, "tiCorrectExplanation");
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 if (Is("visible-when"))
                 {
                     var visibilitySpan = Take().Span;
@@ -213,21 +338,36 @@ public static partial class DslParser
             var endSpan = Current.Span;
             Need("end");
             return new TextEntityDeclaration(name.Text, keyword, properties, span)
-            { NameSpan = name.Span, EndSpan = endSpan, VisibleWhen = visibleWhen, ExcludedExplanations = excluded };
+            { NameSpan = name.Span, EndSpan = endSpan, VisibleWhen = visibleWhen, ExcludedExplanations = excluded,
+                Continuations = continuations, CorrectExplanation = correct };
         }
         private ObjectiveDeclaration ParseObjective(SourceSpan span)
         {
             var name = WordToken();
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<ObjectivePropertyDeclaration>();
+            IdentifierExpression? custom = null;
+            var excluded = new List<IdentifierExpression>();
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
+                if (Is("CustomExplanations"))
+                {
+                    custom = ParseUniqueLink(custom, "CustomExplanations");
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("exclude-exp"))
+                {
+                    Take(); excluded.Add(ReferenceToken());
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 var property = WordToken(); Need("=");
                 properties.Add(new ObjectivePropertyDeclaration(property.Text, RootExpression(), property.Span));
                 RequireLineEnd(); SkipTerminators();
             }
+            var endSpan = Current.Span;
             Need("end");
-            return new ObjectiveDeclaration(name.Text, properties, span) { NameSpan = name.Span };
+            return new ObjectiveDeclaration(name.Text, properties, span)
+            { NameSpan = name.Span, EndSpan = endSpan, CustomExplanations = custom, ExcludedExplanations = excluded };
         }
         private RoomDeclaration ParseRoom(SourceSpan span)
         {

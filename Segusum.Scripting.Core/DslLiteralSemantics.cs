@@ -168,3 +168,18 @@ public static class DslTextEntitySemantics
     public static bool IsSupported(string keyword, string name) => Properties(keyword).Contains(name, StringComparer.Ordinal);
     public static bool IsTranslatable(string keyword, string name) => name != "serId" && IsSupported(keyword, name);
 }
+
+/// <summary>Shared phase and translation rules for explanation links.</summary>
+public static class DslExplanationLinkSemantics
+{
+    public static bool IsDeferredText(string name) =>
+        name is "CustomExplanationsIntro" or "CustomExplanationsFailureTemplate";
+    public static bool HasLinks(DslDeclaration declaration) => declaration switch
+    {
+        ExpGroupDeclaration or ExpFamilyDeclaration or ExpObjectiveExclusionDeclaration or DefaultTextInputExpGroupDeclaration => true,
+        ObjectDeclaration o => o.CustomExplanations != null || o.ExcludedExplanations.Count != 0 || o.ExplanationContexts.Count != 0,
+        ObjectiveDeclaration o => o.CustomExplanations != null || o.ExcludedExplanations.Count != 0,
+        TextEntityDeclaration t => t.Continuations != null || t.CorrectExplanation != null,
+        _ => false
+    };
+}
