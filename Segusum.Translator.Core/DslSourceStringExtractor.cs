@@ -23,7 +23,14 @@ public sealed class DslSourceStringExtractor
                         if (DslRoomSemantics.IsTranslatable(property.Name) &&
                             DslRoomSemantics.TryGetString(property.Value, out var literal))
                             Add(result, literal, relativePath, literal.Span.Line);
-                    if (room.Preparation != null) Walk(room.Preparation.Body, result, relativePath);
+                    Walk(DslRoomSemantics.ValueAndPreparationStatements(room), result, relativePath);
+                    if (room.DynamicName != null)
+                        foreach (var literal in DslRoomSemantics.DynamicNameLiterals(room.DynamicName.Body)) Add(result, literal, relativePath, literal.Span.Line);
+                    if (room.RoomChanged != null)
+                    {
+                        if (room.RoomChanged.Phrase != null) Add(result, room.RoomChanged.Phrase, relativePath, room.RoomChanged.Phrase.Span.Line);
+                        Walk(room.RoomChanged.Body, result, relativePath);
+                    }
                 }
                 if (declaration is DefaultPrepareRoomDeclaration fallback) Walk(fallback.Body, result, relativePath);
                 if (declaration is PrepareDialogDeclaration dialog) Walk(dialog.Body, result, relativePath);

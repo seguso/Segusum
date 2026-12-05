@@ -110,6 +110,10 @@ public static class MigrationVerifier
             switch (declaration)
             {
                 case HandlerDeclaration handler: CollectDslNamedCutscenes(handler.Body, source.Path, result); break;
+                case RoomDeclaration room:
+                    CollectDslNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(room), source.Path, result);
+                    if (room.RoomChanged != null) CollectDslNamedCutscenes(room.RoomChanged.Body, source.Path, result);
+                    break;
                 case FunctionDeclaration function: CollectDslNamedCutscenes(function.Body, source.Path, result); break;
                 case CycleElementDeclaration element: CollectDslNamedCutscenes(element.Body, source.Path, result); break;
             }
@@ -157,7 +161,7 @@ public static class MigrationVerifier
     {
         var result = new List<HandlerRegistrationFingerprint>();
         var parsed = DslParser.Parse(source);
-        foreach (var declaration in parsed.Document.Declarations.OfType<HandlerDeclaration>())
+        foreach (var declaration in DslRoomSemantics.ExpandRoomHandlers(parsed.Document.Declarations).OfType<HandlerDeclaration>())
         {
             result.Add(new HandlerRegistrationFingerprint(
                 declaration.Kind,

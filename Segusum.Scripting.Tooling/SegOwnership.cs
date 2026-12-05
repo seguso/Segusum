@@ -164,7 +164,7 @@ public static class SegOwnership
             BeforeActionExecutedDeclaration => new[] { "beforeActionExecuted" },
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
-            RoomDeclaration { Preparation: not null } => new[] { "prepareRoom" },
+            RoomDeclaration r => new[] { r.Preparation != null ? "prepareRoom" : null, r.DynamicName != null ? "dynamicRoomName" : null, r.RoomCycle != null ? "getRoomCycle" : null }.OfType<string>(),
             DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
             PrepareDialogDeclaration => new[] { "prepareDialog" },
             _ => Array.Empty<string>()
@@ -497,7 +497,9 @@ public static class SegOwnership
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
             case RoomDeclaration room:
                 Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);
-                if (room.Preparation != null) { AddExpression(room.Preparation.Condition, refs); WalkStatements(room.Preparation.Body, cycles, scenes, refs); }
+                if (room.Preparation != null) AddExpression(room.Preparation.Condition, refs);
+                WalkStatements(DslRoomSemantics.ValueAndPreparationStatements(room), cycles, scenes, refs);
+                if (room.RoomChanged != null) WalkDeclaration(room.RoomChanged, cycles, scenes, refs);
                 break;
             case DefaultPrepareRoomDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;
             case PrepareDialogDeclaration a: WalkStatements(a.Body, cycles, scenes, refs); break;

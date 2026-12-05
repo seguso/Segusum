@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Segusum.Scripting.Core;
 
@@ -56,6 +57,52 @@ public static class DslNarrativeCallSemantics
 /// <summary>Static room text properties are translated by their semantic role, never by a source marker.</summary>
 public static class DslRoomSemantics
 {
+    // Normalize nested room handlers to the existing registration model, without
+    // changing their AST identity or creating a second registration mechanism.
+    public static IReadOnlyList<DslDeclaration> ExpandRoomHandlers(IReadOnlyList<DslDeclaration> declarations)
+        => declarations.SelectMany(d => d is RoomDeclaration { RoomChanged: { } h }
+            ? new DslDeclaration[] { d, h } : new[] { d }).ToArray();
+
+    // Handler bodies are traversed separately by consumers of the expanded list.
+    public static IEnumerable<DslStatement> ValueAndPreparationStatements(RoomDeclaration room)
+    {
+        if (room.Preparation != null) foreach (var s in room.Preparation.Body) yield return s;
+        if (room.DynamicName != null) foreach (var s in room.DynamicName.Body) yield return s;
+        if (room.RoomCycle != null) foreach (var s in room.RoomCycle.Body) yield return s;
+    }
+
+    // Only literals directly returned as the room name (including conditional
+    // alternatives) are implicit catalog entries, not unrelated argument strings.
+    public static IEnumerable<LiteralExpression> DynamicNameLiterals(IEnumerable<DslStatement> statements)
+    {
+        foreach (var statement in statements)
+        {
+            if (statement is ReturnStatement r)
+                foreach (var literal in NameLiterals(r.Expression)) yield return literal;
+            else if (statement is IfStatement conditional)
+            {
+                foreach (var branch in conditional.Branches)
+                    foreach (var literal in DynamicNameLiterals(branch.Body)) yield return literal;
+                if (conditional.ElseBody != null)
+                    foreach (var literal in DynamicNameLiterals(conditional.ElseBody)) yield return literal;
+            }
+            else if (statement is ForStatement loop)
+                foreach (var literal in DynamicNameLiterals(loop.Body)) yield return literal;
+        }
+    }
+
+    private static IEnumerable<LiteralExpression> NameLiterals(DslExpression? expression)
+    {
+        if (expression is LiteralExpression literal && DslLiteralSemantics.IsStringLiteral(literal)) yield return literal;
+        else if (expression is ParenthesizedExpression grouped)
+            foreach (var item in NameLiterals(grouped.Expression)) yield return item;
+        else if (expression is ConditionalExpression conditional)
+        {
+            foreach (var item in NameLiterals(conditional.WhenTrue)) yield return item;
+            foreach (var item in NameLiterals(conditional.WhenFalse)) yield return item;
+        }
+    }
+
     public static bool IsRequired(string name) =>
         name is "roomId" or "nameForMap" or "whatToSayWhenEnteringRoom";
 

@@ -177,7 +177,7 @@ public sealed class DslBinder
     public void Bind(IReadOnlyList<DslDeclaration> declarations, CancellationToken cancellationToken)
     {
         bindCancellation = cancellationToken;
-        try { BindCore(declarations); }
+        try { BindCore(DslRoomSemantics.ExpandRoomHandlers(declarations)); }
         finally { bindCancellation = default; }
     }
 
@@ -261,8 +261,11 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
-                case RoomDeclaration { Preparation: { } aspects }:
-                    BindPreparation(aspects.Body, aspects.Condition, aspects.Span); break;
+                case RoomDeclaration location:
+                    if (location.Preparation is { } aspects) BindPreparation(aspects.Body, aspects.Condition, aspects.Span);
+                    if (location.DynamicName is { } name) BindRoomValue(name, compilation.GetSpecialType(SpecialType.System_String));
+                    if (location.RoomCycle is { } roomCycle) BindRoomValue(roomCycle, cycle);
+                    break;
                 case DefaultPrepareRoomDeclaration fallback:
                     BindPreparation(fallback.Body, null, fallback.Span); break;
                 case PrepareDialogDeclaration dialog:
@@ -296,6 +299,7 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
         profile.MeasureAction("CheckDuplicateStartState", () => CheckDuplicateStartState(declarations));
         CheckPreparationOverrides(declarations);
+        CheckRoomValueOverrides(declarations);
         bindCancellation.ThrowIfCancellationRequested();
     }
 
@@ -387,7 +391,30 @@ public sealed class DslBinder
             Report("SEGDSL341", "Dialog preparation already has a C# override.", dialogs[0].Span);
     }
 
-    private void BindPreparation(IReadOnlyList<DslStatement> body, DslExpression? condition, SourceSpan span)
+    private void CheckRoomValueOverrides(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var locations = declarations.OfType<RoomDeclaration>().ToArray();
+        void Check(string method, RoomValueBlock? block)
+        {
+            if (block != null && world.GetMembers(method).OfType<IMethodSymbol>()
+                .Any(m => m.Parameters.Length == 1 && !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL341", method + " already has a C# override.", block.Span);
+        }
+        Check("dynamicRoomName", locations.Select(r => r.DynamicName).FirstOrDefault(b => b != null));
+        Check("getRoomCycle", locations.Select(r => r.RoomCycle).FirstOrDefault(b => b != null));
+    }
+
+    private void BindRoomValue(RoomValueBlock block, ITypeSymbol? returnType)
+    {
+        bool Returns(IReadOnlyList<DslStatement> body) => body.Any(s =>
+            s is ReturnStatement || s is IfStatement conditional &&
+            conditional.ElseBody != null && conditional.Branches.All(b => Returns(b.Body)) && Returns(conditional.ElseBody));
+        if (!Returns(block.Body))
+            Report("SEGDSL341", "Every path of a room value block must return a value.", block.Span);
+        BindPreparation(block.Body, null, block.Span, returnType);
+    }
+
+    private void BindPreparation(IReadOnlyList<DslStatement> body, DslExpression? condition, SourceSpan span, ITypeSymbol? returnType = null)
     {
         var previousScope = activeDslScope;
         var previous = new Dictionary<string, DslSymbolIdentity>(activeDslSymbols, StringComparer.Ordinal);
@@ -400,7 +427,7 @@ public sealed class DslBinder
             var scope = new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal);
             if (condition != null)
                 Require(BindExpression(condition, scope), compilation.GetSpecialType(SpecialType.System_Boolean), condition.Span, "prepare-room when must be bool.");
-            BindStatements(body, scope, null);
+            BindStatements(body, scope, returnType);
         }
         finally
         {
@@ -419,7 +446,7 @@ public sealed class DslBinder
         BeforeActionExecutedDeclaration b => b.Body,
         StartGameDeclaration s => s.Body,
         StartStateDeclaration s => s.Body,
-        RoomDeclaration { Preparation: { } a } => a.Body,
+        RoomDeclaration r => DslRoomSemantics.ValueAndPreparationStatements(r).ToArray(),
         DefaultPrepareRoomDeclaration a => a.Body,
         PrepareDialogDeclaration a => a.Body,
         _ => Array.Empty<DslStatement>()
@@ -551,7 +578,7 @@ public sealed class DslBinder
     }
     private void BindHandler(HandlerDeclaration h)
     {
-        var first = BindName(h.First, h.FirstSpan); var second = h.Second == null ? null : BindName(h.Second, h.SecondSpan ?? h.Span); var target = h.Target == null ? null : BindName(h.Target, h.TargetSpan ?? h.Span);
+        var first = h.IsRoomMember ? room : BindName(h.First, h.FirstSpan); var second = h.Second == null ? null : BindName(h.Second, h.SecondSpan ?? h.Span); var target = h.Target == null ? null : BindName(h.Target, h.TargetSpan ?? h.Span);
         if (h.Kind == "combine") { Require(first, logicObj, h.Span, "combine first operand must be LogicObj."); Require(second, logicObj, h.Span, "combine second operand must be LogicObj."); }
         if (h.Kind == "use-for") { Require(first, logicObj, h.Span, "use-for object must be LogicObj."); Require(target, objective, h.Span, "use-for target must be Objective."); }
         if (h.Kind == "use-here") Require(first, logicObj, h.Span, "use-here object must be LogicObj.");
@@ -561,7 +588,7 @@ public sealed class DslBinder
         if (h.Kind == "room-changed")
         {
             Require(first, room, h.Span, "room-changed target must be Room.");
-            if (lastSymbol != null) dslRoomChangedTargets.Add(lastSymbol);
+            if (!h.IsRoomMember && lastSymbol != null) dslRoomChangedTargets.Add(lastSymbol);
         }
         if (h.Explanation != null) Require(BindExpression(h.Explanation, new()), explanation, h.Explanation.Span, "exp must be Explanation.");
         if (h.Condition != null) Require(BindExpression(h.Condition, new()), compilation.GetSpecialType(SpecialType.System_Boolean), h.Condition.Span, "possible-when must be bool.");
@@ -1596,13 +1623,14 @@ public sealed class DslBinder
         }
     }
     private static IEnumerable<CycleElementDeclaration> FindNestedElements(DslDeclaration declaration) => declaration switch
-    { HandlerDeclaration h => FindNested(h.Body), FunctionDeclaration f => FindNested(f.Body), RoomDeclaration { Preparation: { } a } => FindNested(a.Body), DefaultPrepareRoomDeclaration a => FindNested(a.Body), PrepareDialogDeclaration a => FindNested(a.Body), _ => Enumerable.Empty<CycleElementDeclaration>() };
+    { HandlerDeclaration h => FindNested(h.Body), FunctionDeclaration f => FindNested(f.Body), RoomDeclaration r => FindNested(DslRoomSemantics.ValueAndPreparationStatements(r)), DefaultPrepareRoomDeclaration a => FindNested(a.Body), PrepareDialogDeclaration a => FindNested(a.Body), _ => Enumerable.Empty<CycleElementDeclaration>() };
     private static IEnumerable<CycleElementDeclaration> FindNested(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch { AddCycleElementStatement a => new[] { new CycleElementDeclaration(a.Cycle, a.Id, a.Important, a.Repeat, a.Condition, a.Body, a.Span) }.Concat(FindNested(a.Body)), IfStatement i => i.Branches.SelectMany(x => FindNested(x.Body)).Concat(i.ElseBody == null ? Enumerable.Empty<CycleElementDeclaration>() : FindNested(i.ElseBody)), _ => Enumerable.Empty<CycleElementDeclaration>() });
     private static IEnumerable<CycleElementDeclaration> AllElements(DslDeclaration declaration) => declaration switch
     {
         CycleElementDeclaration e => new[] { e }.Concat(FindNested(e.Body)),
         HandlerDeclaration h => FindNested(h.Body),
         FunctionDeclaration f => FindNested(f.Body),
+        RoomDeclaration r => FindNested(DslRoomSemantics.ValueAndPreparationStatements(r)),
         _ => Enumerable.Empty<CycleElementDeclaration>()
     };
     private static IEnumerable<NamedCutsceneStatement> FindNamedCutscenes(DslDeclaration declaration) => declaration switch
@@ -1612,7 +1640,7 @@ public sealed class DslBinder
         CycleElementDeclaration c => FindNamedCutscenes(c.Body),
         BeforeRoomChangeDeclaration b => FindNamedCutscenes(b.Body),
         AfterActionExecutedDeclaration a => FindNamedCutscenes(a.Body),
-        RoomDeclaration { Preparation: { } a } => FindNamedCutscenes(a.Body),
+        RoomDeclaration r => FindNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
         PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),
         _ => Enumerable.Empty<NamedCutsceneStatement>()

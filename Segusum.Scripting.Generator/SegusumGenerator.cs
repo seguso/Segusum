@@ -75,6 +75,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         binder.Bind(declarations);
         foreach (var diagnostic in semanticDiagnostics) sp.ReportDiagnostic(Diagnostic.Create(Error, ToLocation(diagnostic.Span), diagnostic.Message));
         if (semanticDiagnostics.Count != 0) return;
+        declarations = DslRoomSemantics.ExpandRoomHandlers(declarations);
         var sb = new StringBuilder(SegusumGeneratedSource.Marker + "\n#nullable enable\n#line hidden\nusing System;\nusing Seg;\nusing System.Linq;\nusing static Seg.Utils;\n");
         sb.Append("namespace ").Append(world.ContainingNamespace.ToDisplayString()).Append(";\n\n");
         sb.Append("partial class ").Append(world.Name).AppendLine("\n{");
@@ -115,6 +116,8 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var start in declarations.OfType<StartGameDeclaration>().Take(1)) EmitStartGame(sb, start, binder.Model);
         foreach (var start in declarations.OfType<StartStateDeclaration>().Take(1)) EmitStartState(sb, start, binder.Model);
         EmitRoomPreparation(sb, declarations, binder.Model);
+        EmitRoomValue(sb, declarations, binder.Model, "dynamicRoomName", "string", r => r.DynamicName);
+        EmitRoomValue(sb, declarations, binder.Model, "getRoomCycle", "Cycle", r => r.RoomCycle);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -220,12 +223,32 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         }
     }
 
+    private static void EmitRoomValue(StringBuilder sb, IReadOnlyList<DslDeclaration> declarations, BoundModel model,
+        string method, string returnType, Func<RoomDeclaration, RoomValueBlock?> select)
+    {
+        var rooms = declarations.OfType<RoomDeclaration>().Where(r => select(r) != null).ToArray();
+        if (rooms.Length == 0) return;
+        EmitLine(sb, select(rooms[0])!.Span);
+        sb.Append(" public override ").Append(returnType).Append(' ').Append(method).AppendLine("(Room __segRoomTarget)");
+        sb.AppendLine(" {"); EmitDefaultLine(sb);
+        foreach (var location in rooms)
+        {
+            var block = select(location)!;
+            EmitLine(sb, block.Span);
+            sb.Append("  if (__segRoomTarget == this.").Append(Name(location.Name)).AppendLine(")\n  {");
+            EmitDefaultLine(sb);
+            foreach (var statement in block.Body) EmitStatement(sb, statement, "   ", null, model, returnType);
+            sb.AppendLine("  }"); EmitDefaultLine(sb);
+        }
+        sb.AppendLine("  return null;\n }"); EmitDefaultLine(sb);
+    }
+
     private static void EmitHandler(StringBuilder sb, HandlerDeclaration handler, SourceProductionContext sp, BoundModel model)
     {
         EmitLine(sb, handler.Span);
         if (handler.Kind == "combine") sb.Append("  addHandlerCombine(").Append(EmitIdentifier(handler.First, model)).Append(',').Append(EmitIdentifier(handler.Second!, model)).Append(',').Append(Emit(handler.Phrase ?? new LiteralExpression("\"\"", "string", handler.Span), model));
         else if (handler.Kind == "use-for") sb.Append("  addHandlerUseFor(").Append(EmitIdentifier(handler.First, model)).Append(',').Append(EmitIdentifier(handler.Target!, model));
-        else if (handler.Kind == "room-changed") sb.Append("  addRoomChangedHandler(").Append(EmitIdentifier(handler.First, model));
+        else if (handler.Kind == "room-changed") sb.Append("  addRoomChangedHandler(").Append(handler.IsRoomMember ? "this." + Name(handler.First) : EmitIdentifier(handler.First, model));
         else if (handler.Kind == "pickup") sb.Append("  addHandlerPickUp(").Append(EmitIdentifier(handler.First, model));
         else if (handler.Kind == "talk-here") sb.Append("  addHandlerTalkHere(").Append(EmitIdentifier(handler.First, model));
         else if (handler.Kind == "cancel-text-input") sb.Append("  addHandlerCancelTextInput(").Append(EmitIdentifier(handler.First, model));
@@ -419,7 +442,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNested(b.Body),
         StartGameDeclaration s => FindNested(s.Body),
         StartStateDeclaration s => FindNested(s.Body),
-        RoomDeclaration { Preparation: { } a } => FindNested(a.Body),
+        RoomDeclaration r => FindNested(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNested(a.Body),
         PrepareDialogDeclaration a => FindNested(a.Body),
         _ => Enumerable.Empty<CycleElementDeclaration>()
@@ -441,7 +464,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNamedCutscenes(b.Body),
         StartGameDeclaration s => FindNamedCutscenes(s.Body),
         StartStateDeclaration s => FindNamedCutscenes(s.Body),
-        RoomDeclaration { Preparation: { } a } => FindNamedCutscenes(a.Body),
+        RoomDeclaration r => FindNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
         PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),
         _ => Enumerable.Empty<NamedCutsceneStatement>()

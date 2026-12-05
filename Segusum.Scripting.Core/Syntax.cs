@@ -30,6 +30,7 @@ public sealed record StateDeclaration(string Name,string Type,DslExpression? Ini
     public SourceSpan NameSpan { get; init; } = Span;
 }
 public sealed record RoomPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
+public sealed record RoomValueBlock(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);
 public sealed record PrepareRoomBlock(DslExpression? Condition,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslNode(Span);
 public sealed record DefaultPrepareRoomDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record PrepareDialogDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
@@ -38,6 +39,9 @@ public sealed record RoomDeclaration(string Name,IReadOnlyList<RoomPropertyDecla
     public SourceSpan NameSpan { get; init; } = Span;
     public SourceSpan EndSpan { get; init; } = Span;
     public PrepareRoomBlock? Preparation { get; init; }
+    public RoomValueBlock? DynamicName { get; init; }
+    public RoomValueBlock? RoomCycle { get; init; }
+    public HandlerDeclaration? RoomChanged { get; init; }
 }
 public sealed record FunctionDeclaration(string Name,IReadOnlyList<(string Name,string Type)> Parameters,string? ReturnType,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span)
 {
@@ -47,6 +51,8 @@ public sealed record FunctionDeclaration(string Name,IReadOnlyList<(string Name,
 public sealed record HandlerDeclaration(string Kind,string First,string? Second,string? Target,DslExpression? Phrase,DslExpression? Explanation,DslExpression? Condition,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan FirstSpan { get; init; } = Span;
+    public SourceSpan EndSpan { get; init; } = Span;
+    public bool IsRoomMember { get; init; }
     public SourceSpan? SecondSpan { get; init; }
     public SourceSpan? TargetSpan { get; init; }
 }

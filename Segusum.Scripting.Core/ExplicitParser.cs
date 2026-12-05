@@ -124,6 +124,8 @@ public static partial class DslParser
             Need(":"); RequireLineEnd(); SkipTerminators();
             var properties = new List<RoomPropertyDeclaration>();
             PrepareRoomBlock? aspects = null;
+            RoomValueBlock? dynamicName = null, roomCycle = null;
+            HandlerDeclaration? roomChanged = null;
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
                 if (Is("prepare-room"))
@@ -137,6 +139,30 @@ public static partial class DslParser
                     RequireLineEnd(); SkipTerminators();
                     continue;
                 }
+                if (Is("dynamic-name") || Is("room-cycle"))
+                {
+                    var keyword = Take();
+                    var body = new RoomValueBlock(ParseBody(true), keyword.Span);
+                    if (keyword.Text == "dynamic-name")
+                    {
+                        if (dynamicName != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate dynamic-name block in room.", keyword.Span));
+                        dynamicName ??= body;
+                    }
+                    else
+                    {
+                        if (roomCycle != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate room-cycle block in room.", keyword.Span));
+                        roomCycle ??= body;
+                    }
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
+                if (Is("room-changed"))
+                {
+                    var blockSpan = Take().Span;
+                    var handler = ParseHandlerBody("room-changed", name.Text, null, null, name.Span, null, null, blockSpan);
+                    if (roomChanged != null) diagnostics.Add(new DslDiagnostic("SEGDSL101", "Duplicate room-changed block in room.", blockSpan));
+                    roomChanged ??= handler with { IsRoomMember = true };
+                    RequireLineEnd(); SkipTerminators(); continue;
+                }
                 var property = WordToken();
                 Need("=");
                 var value = RootExpression();
@@ -145,7 +171,7 @@ public static partial class DslParser
             }
             var endSpan = Current.Span;
             Need("end");
-            return new RoomDeclaration(name.Text, properties, span) { NameSpan = name.Span, EndSpan = endSpan, Preparation = aspects };
+            return new RoomDeclaration(name.Text, properties, span) { NameSpan = name.Span, EndSpan = endSpan, Preparation = aspects, DynamicName = dynamicName, RoomCycle = roomCycle, RoomChanged = roomChanged };
         }
         private StateDeclaration ParseState(SourceSpan span)
         {
@@ -188,6 +214,10 @@ public static partial class DslParser
             else if (kind is "pickup" or "talk-here" or "cancel-text-input" or "submit-text-input") { }
             else if (Is("for")) { Take(); kind = "use-for"; var token = WordToken(); target = token.Text; targetSpan = token.Span; }
             else { Need("here"); kind = "use-here"; }
+            return ParseHandlerBody(kind, first, second, target, firstToken.Span, secondSpan, targetSpan, span);
+        }
+        private HandlerDeclaration ParseHandlerBody(string kind, string first, string? second, string? target, SourceSpan firstSpan, SourceSpan? secondSpan, SourceSpan? targetSpan, SourceSpan span)
+        {
             Need(":"); SkipTerminators(); DslExpression? phrase = null, explanation = null, condition = null; var body = new List<DslStatement>();
             while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
             {
@@ -197,7 +227,8 @@ public static partial class DslParser
                 else body.Add(ReadStatement());
                 SkipTerminators();
             }
-            Need("end"); return new(kind, first, second, target, phrase, explanation, condition, body, span) { FirstSpan = firstToken.Span, SecondSpan = secondSpan, TargetSpan = targetSpan };
+            var endSpan = Current.Span;
+            Need("end"); return new(kind, first, second, target, phrase, explanation, condition, body, span) { FirstSpan = firstSpan, SecondSpan = secondSpan, TargetSpan = targetSpan, EndSpan = endSpan };
         }
         private CycleElementDeclaration ParseCycleElement(SourceSpan span)
         { var cycleToken = WordToken(); var idToken = WordToken(); var cycle = cycleToken.Text; var id = idToken.Text; var important = Is("important"); if (important) Take(); var repeat = ParseRepeatModifier(); var x = ParseBlockWithClause("when"); return new(cycle, id, important, repeat, x.Condition, x.Body, span) { CycleSpan = cycleToken.Span, IdSpan = idToken.Span }; }

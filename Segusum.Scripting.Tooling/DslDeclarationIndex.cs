@@ -123,7 +123,9 @@ public sealed class DslDeclarationIndex
         {
             case RoomDeclaration r:
                 foreach (var p in r.Properties) yield return p.Value;
-                if (r.Preparation != null) { yield return r.Preparation.Condition; foreach (var x in r.Preparation.Body) yield return x; }
+                if (r.Preparation != null) yield return r.Preparation.Condition;
+                foreach (var x in DslRoomSemantics.ValueAndPreparationStatements(r)) yield return x;
+                if (r.RoomChanged != null) yield return r.RoomChanged;
                 break;
             case DefaultPrepareRoomDeclaration a: foreach (var x in a.Body) yield return x; break;
             case PrepareDialogDeclaration a: foreach (var x in a.Body) yield return x; break;
