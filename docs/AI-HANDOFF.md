@@ -206,3 +206,16 @@ arguments. Full regression rerun pending on Windows; do not claim green yet.
 Admin test compilation remains a separate issue. The next room syntax cleanup
 will infer translation from text properties, never from roomId, with legacy
 translation fallback preserved; do not rewrite translation catalogs implicitly.
+
+## Room text cleanup and bounded verification
+
+User confirmed 370/370 generator/tooling regression tests passed after the
+stabilization fixes (414.6 s). Subsequent tranches must use targeted tests
+with a combined hard 120 s budget, not the full suite. Room text properties
+nameForMap, whatToSayWhenEnteringRoom and toTheRoom are now implicitly
+translatable; explicit markers in SEG are rejected. The migration strips
+old C# markers, preserves values/comments/order, and the generator adds
+markers for all three text properties. Both translators use shared room
+property semantics; no catalog writes. XDocIndexed excludes '+' entries,
+so untranslated generic entries do not hide legacy ID-based translations.
+This change is on main; local targeted tests and consumer build pending.

@@ -78,6 +78,8 @@ Per `before-action-executed`, il contesto C# `LogicObj lo, Objective obj, Room r
 
 ## Performance e guardrail
 
+- Budget massimo dei test per singola tranche: 120 secondi complessivi, inclusi eventuali build/restore invocati dal comando di test. Usare filtri mirati e timeout globale; interrompere il process tree allo scadere, riportando eventuali verifiche non completate. Suite completa soltanto su richiesta esplicita.
+
 - Non reintrodurre scansioni globali Roslyn tipo `GetSymbolsWithName` negli hot path.
 - Non eseguire due build contemporaneamente.
 - Per build diagnostiche usare `UseSharedCompilation=false`, `-m:1`, `/nodeReuse:false`.

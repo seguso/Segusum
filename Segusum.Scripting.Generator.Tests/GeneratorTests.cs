@@ -16,10 +16,10 @@ namespace Segusum.Scripting.Generator.Tests;
 
 public sealed class GeneratorTests
 {
-    private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\".translatable ()\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\".translatable ()\nend\n";
+    private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]
-    public void RoomsGeneratePrivateFieldsAndPreserveTranslationMarkers()
+    public void RoomsGeneratePrivateFieldsAndImplicitTranslation()
     {
         var result = Run(ExampleRoom + "def sample ret Room:\n    ret sampleRoom\nend", "public Room FromCSharp() => sampleRoom;");
         Assert.Empty(result.Diagnostics);
@@ -29,7 +29,7 @@ public sealed class GeneratorTests
         Assert.Equal("Seg.Room", field.Type.ToDisplayString());
         Assert.False(field.IsStatic);
         Assert.Contains("nameForMap = \"Sample name\".translatable()", Generated(result));
-        Assert.Contains("whatToSayWhenEnteringRoom = \"Sample arrival\",", Generated(result));
+        Assert.Contains("whatToSayWhenEnteringRoom = \"Sample arrival\".translatable(),", Generated(result));
         Assert.Contains("toTheRoom = \"Sample direction\".translatable()", Generated(result));
         Assert.DoesNotContain("\"sample-id\".translatable()", Generated(result));
     }
@@ -40,12 +40,11 @@ public sealed class GeneratorTests
         foreach (var (source, message) in new[]
         {
             (ExampleRoom.Replace("    roomId = \"sample-id\"\n", ""), "Missing required room property 'roomId'"),
-            (ExampleRoom.Replace("    nameForMap = \"Sample name\".translatable ()\n", ""), "Missing required room property 'nameForMap'"),
+            (ExampleRoom.Replace("    nameForMap = \"Sample name\"\n", ""), "Missing required room property 'nameForMap'"),
             (ExampleRoom.Replace("    whatToSayWhenEnteringRoom = \"Sample arrival\"\n", ""), "Missing required room property 'whatToSayWhenEnteringRoom'"),
             (ExampleRoom.Replace("    roomId =", "    nameForMap = \"duplicate\"\n    roomId ="), "Duplicate room property"),
             (ExampleRoom.Replace("toTheRoom =", "unknownProperty ="), "Unknown or unsupported room property"),
             (ExampleRoom.Replace("\"Sample arrival\"", "42"), "requires a constant string"),
-            (ExampleRoom.Replace("\"sample-id\"", "\"sample-id\".translatable ()"), "non-translatable"),
             (ExampleRoom + ExampleRoom, "Duplicate or normalized-colliding room declaration"),
             (ExampleRoom + ExampleRoom.Replace("sampleRoom", "otherRoom"), "Duplicate roomId")
         })
@@ -57,7 +56,7 @@ public sealed class GeneratorTests
     }
 
     [Fact]
-    public void RoomMigrationPreservesTranslationCatalogKeysAndHistoricalComments()
+    public void RoomMigrationExtractsAllTextAndPreservesHistoricalComments()
     {
         const string input = """
             partial class World
@@ -93,9 +92,19 @@ public sealed class GeneratorTests
             var before = extractor.Extract(directory, new[] { "sample.cs" }).Select(x => x.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
             var after = extractor.Extract(directory, new[] { "sample.seg" }).Select(x => x.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
             Assert.Equal(new[] { "Sample direction", "Sample name" }, before);
-            Assert.Equal(before, after);
+            Assert.Equal(new[] { "Sample arrival", "Sample direction", "Sample name" }, after);
+            Assert.All(before, value => Assert.Contains(value, after));
+            Assert.DoesNotContain(".translatable", migration.SegText, StringComparison.Ordinal);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void RoomDeclarationsRejectExplicitTranslationMarker()
+    {
+        var parsed = DslParser.Parse(new DslSource("room.seg", "world game\n" +
+            ExampleRoom.Replace("\"Sample name\"", "\"Sample name\".translatable ()")));
+        Assert.NotEmpty(parsed.Diagnostics);
     }
 
     [Fact]

@@ -125,18 +125,7 @@ public static partial class DslParser
             {
                 var property = WordToken();
                 Need("=");
-                // The ordinary expression grammar returns immediately for string
-                // literals. Keep this explicit translation marker local to room
-                // initializers rather than changing general expression parsing.
                 var value = RootExpression();
-                if (value is LiteralExpression literal && DslLiteralSemantics.IsStringLiteral(literal) && Is("."))
-                {
-                    Take(); var marker = WordToken();
-                    if (marker.Text != "translatable") Error("Expected translatable after room string.");
-                    Need("("); Need(")");
-                    value = new CallExpression(marker.Text, Array.Empty<DslArgument>(), literal.Span)
-                    { Receiver = literal, NameSpan = marker.Span };
-                }
                 properties.Add(new RoomPropertyDeclaration(property.Text, value, property.Span));
                 RequireLineEnd(); SkipTerminators();
             }

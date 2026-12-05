@@ -19,8 +19,8 @@ public sealed class DslSourceStringExtractor
             {
                 if (declaration is RoomDeclaration room)
                     foreach (var property in room.Properties)
-                        if (DslRoomSemantics.IsSupported(property.Name) && property.Name != "roomId" &&
-                            DslRoomSemantics.TryGetString(property.Value, out var literal, out var marked) && marked)
+                        if (DslRoomSemantics.IsTranslatable(property.Name) &&
+                            DslRoomSemantics.TryGetString(property.Value, out var literal))
                             Add(result, literal, relativePath, literal.Span.Line);
                 if (declaration is FunctionDeclaration function) Walk(function.Body, result, relativePath);
                 if (declaration is HandlerDeclaration handler)

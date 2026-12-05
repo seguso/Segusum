@@ -18,7 +18,7 @@ public sealed record RoomMigrationOutput(string SegText, IReadOnlyList<string> R
 public static class RoomDeclarationMigration
 {
     private sealed record SourceEvent(int Start, string Text, int Delta, bool Comment = false);
-    private sealed record PropertyValue(string Name, string Value, bool Translatable);
+    private sealed record PropertyValue(string Name, string Value);
     private sealed record RoomValue(string Name, IReadOnlyList<PropertyValue> Properties);
 
     public static RoomMigrationOutput Migrate(string path, string source, string worldId, string className = "World")
@@ -79,9 +79,9 @@ public static class RoomDeclarationMigration
                 var value = literal.Token.ValueText;
                 if (propertyName == "roomId" && (translatable || string.IsNullOrWhiteSpace(value) || !ids.Add(value)))
                     return Fail("Invalid or duplicate roomId.", Line(expression.SpanStart));
-                properties.Add(new(propertyName, value, translatable));
+                properties.Add(new(propertyName, value));
                 var rendered = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true);
-                events.Add(new(expression.SpanStart, propertyName + " = " + rendered + (translatable ? ".translatable ()" : ""), 0));
+                events.Add(new(expression.SpanStart, propertyName + " = " + rendered, 0));
             }
             if (new[] { "roomId", "nameForMap", "whatToSayWhenEnteringRoom" }.Any(x => !propertyNames.Contains(x)))
                 return Fail("Missing required room property.", Line(field.SpanStart));
@@ -124,9 +124,9 @@ public static class RoomDeclarationMigration
                 var property = actual[i].Properties[j];
                 var before = expected[i].Properties[j];
                 if (property.Name != before.Name ||
-                    !DslRoomSemantics.TryGetString(property.Value, out var literal, out var translated) ||
-                    DslLiteralSemantics.Decode(literal) != before.Value || translated != before.Translatable)
-                    return Fail("Room round-trip property or translation marker mismatch.");
+                    !DslRoomSemantics.TryGetString(property.Value, out var literal) ||
+                    DslLiteralSemantics.Decode(literal) != before.Value)
+                    return Fail("Room round-trip property mismatch.");
             }
         }
         return new(generated, expected.Select(x => x.Name).ToArray(), Array.Empty<MigrationDiagnostic>());

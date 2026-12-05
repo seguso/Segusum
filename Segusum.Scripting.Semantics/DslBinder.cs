@@ -335,7 +335,7 @@ public sealed class DslBinder
                     Report("SEGDSL340", $"Unknown or unsupported room property '{property.Name}'.", property.Span);
                     continue;
                 }
-                if (!DslRoomSemantics.TryGetString(property.Value, out var literal, out var translated))
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal))
                 {
                     Report("SEGDSL340", $"Room property '{property.Name}' requires a constant string.", property.Value.Span);
                     continue;
@@ -350,7 +350,7 @@ public sealed class DslBinder
                 if (property.Name == "roomId")
                 {
                     var id = DslLiteralSemantics.Decode(literal);
-                    if (translated || string.IsNullOrWhiteSpace(id))
+                    if (string.IsNullOrWhiteSpace(id))
                         Report("SEGDSL340", "roomId must be a non-empty, non-translatable string.", literal.Span);
                     else if (!ids.Add(id))
                         Report("SEGDSL340", $"Duplicate roomId '{id}'.", literal.Span);

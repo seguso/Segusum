@@ -443,14 +443,14 @@ Questa singola regola ha spiegato due dei problemi più costosi incontrati duran
 - Litgir che usava un package Segusum vecchio e faceva esplodere `csc`;
 - VS Code che usava un Tooling Host stale nonostante il sorgente rename fosse già corretto.
 
-## Static room declarations (development branch, validation pending)
+## Static room declarations
 
 ```seg
 world game
 
 room sampleRoom:
     roomId = "stable-id"
-    nameForMap = "Sample name".translatable ()
+    nameForMap = "Sample name"
     whatToSayWhenEnteringRoom = "Sample arrival"
 end
 ```
@@ -460,17 +460,13 @@ initializer and stable roomId. Required properties: roomId, nameForMap,
 whatToSayWhenEnteringRoom. Optional: toTheRoom. All are constant strings;
 duplicate names, IDs, properties, missing required properties, unsupported
 members and C# name collisions are errors. No dynamic room behavior is added
-in this tranche. The literal translation marker is explicit: marked strings
-retain .translatable() in generated C# and are extracted directly from SEG
-by the shared translator. Unmarked strings and roomId are not added to the
-text catalog; legacy roomId-based translations remain untouched.
+in this tranche. The three text properties are implicitly translatable. SEG source must not contain a .translatable() marker; generated C# can retain it automatically for the text properties only. Both translators extract them directly from SEG. roomId is never extracted; legacy roomId-based translations remain untouched.
 
 Migration CLI preview:
 `migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]`.
 The input is never overwritten. The Roslyn migration checks ordered room
-names, properties, decoded values and translation flags against the parsed
-preview. Comments are emitted in source order. Validate exact translation
-catalog parity, generated fields, registration and save/load in the private
+names, properties, decoded values against the parsed
+preview. Comments are emitted in source order. Validate that all previous translation keys remain and that all text properties are extracted, generated fields, registration and save/load in the private
 consumer before deleting the original C# file. Public fixtures are synthetic
 only. Legacy and ANTLR verification parsers are not extended in this tranche.
 

@@ -85,10 +85,10 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             sb.AppendLine(" {");
             foreach (var property in room.Properties)
             {
-                DslRoomSemantics.TryGetString(property.Value, out var literal, out var translated);
+                DslRoomSemantics.TryGetString(property.Value, out var literal);
                 EmitLine(sb, property.Span);
                 sb.Append("  ").Append(property.Name).Append(" = ").Append(Emit(literal, binder.Model));
-                if (translated) sb.Append(".translatable()");
+                if (DslRoomSemantics.IsTranslatable(property.Name)) sb.Append(".translatable()");
                 sb.AppendLine(",");
                 EmitDefaultLine(sb);
             }

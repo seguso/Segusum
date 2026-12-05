@@ -53,27 +53,23 @@ public static class DslNarrativeCallSemantics
     }
 }
 
-/** Room initializers are deliberately restricted to constant strings, optionally
- * carrying the existing SEG zero-argument translatable call. This keeps the
- * C# translation marker independent of the runtime string value. */
+/// <summary>Static room text properties are translated by their semantic role, never by a source marker.</summary>
 public static class DslRoomSemantics
 {
     public static bool IsRequired(string name) =>
         name is "roomId" or "nameForMap" or "whatToSayWhenEnteringRoom";
 
-    public static bool IsSupported(string name) => IsRequired(name) || name == "toTheRoom";
+    public static bool IsTranslatable(string name) =>
+        name is "nameForMap" or "whatToSayWhenEnteringRoom" or "toTheRoom";
 
-    public static bool TryGetString(DslExpression expression, out LiteralExpression literal, out bool translatable)
+    public static bool IsSupported(string name) => name == "roomId" || IsTranslatable(name);
+
+    public static bool TryGetString(DslExpression expression, out LiteralExpression literal)
     {
         if (expression is LiteralExpression raw && DslLiteralSemantics.IsStringLiteral(raw))
         {
-            literal = raw; translatable = false; return true;
+            literal = raw; return true;
         }
-        if (expression is CallExpression { Name: "translatable", Receiver: LiteralExpression marked } call &&
-            call.Arguments.Count == 0 && DslLiteralSemantics.IsStringLiteral(marked))
-        {
-            literal = marked; translatable = true; return true;
-        }
-        literal = null!; translatable = false; return false;
+        literal = null!; return false;
     }
 }
