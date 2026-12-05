@@ -263,7 +263,7 @@ public static class SegDocumentMerger
         return starts;
     }
 
-    private static string Canonical(object? value)
+    internal static string Canonical(object? value)
     {
         if (value == null) return "null";
         if (value is SourceSpan) return "<span>";

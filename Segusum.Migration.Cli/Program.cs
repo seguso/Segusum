@@ -8,6 +8,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
+    Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
     Console.WriteLine("segusum extract-new-seg-declarations <generated.seg> --runtime-root DIR --output FILE [--exclude FILE]...");
@@ -95,6 +96,26 @@ if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnor
     if (!aspectResult.Succeeded) return 1;
     File.WriteAllText(aspectOutput, aspectResult.SegText);
     Console.WriteLine($"Migrated {aspectResult.Rooms.Count} room aspect blocks; comments={aspectResult.Comments}; round-trip OK. Preview only.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-room-behaviors", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length != 7 || args[5] != "--output")
+    { Console.Error.WriteLine("Usage: migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR"); return 2; }
+    var inputs = args.Skip(1).Take(4).Select(Path.GetFullPath).ToArray();
+    var directory = Path.GetFullPath(args[6]);
+    if (Directory.Exists(directory) || File.Exists(directory) || inputs.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
+    { Console.Error.WriteLine("Use four distinct inputs and a new preview directory."); return 2; }
+    var sources = inputs.Select(p => new DslSource(p, File.ReadAllText(p))).ToArray();
+    var migration = CSharpToSegTranspiler.MigrateRoomBehaviors(sources[0], sources[1], sources[2], sources[3]);
+    foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!migration.Succeeded) return 1;
+    Directory.CreateDirectory(directory);
+    for (var i = 0; i < migration.SegFiles.Count; i++)
+        File.WriteAllText(Path.Combine(directory, "Rooms" + (i + 1) + ".seg"), migration.SegFiles[i]);
+    File.WriteAllText(Path.Combine(directory, "names.cs"), migration.RemainingNamesCSharp);
+    File.WriteAllText(Path.Combine(directory, "cycles.cs"), migration.RemainingCyclesCSharp);
+    Console.WriteLine($"Rooms={migration.Rooms}; dynamic-name={migration.Names}; room-cycle={migration.Cycles}; room-changed={migration.Handlers}; helpers={migration.Helpers}; AST round-trip OK. Preview only.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))
