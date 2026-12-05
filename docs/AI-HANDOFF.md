@@ -285,3 +285,7 @@ Approved visible-when on explanation and exclude-exp on text-input; default true
 ## Tranche 15C — explanation links
 
 Approved exp-group, exp-family, exp-context, exclude-exp-from-objectives and default-text-input-exp-group, expanded exclude-exp to object/objective, and typed link properties. The generator keeps getGlobalExplanations fresh-array semantics and configures links in the existing phase, before action handlers and game restrictions; explicit exclusions precede general ones, and correct explanations precede text-input defaults. Dynamic context callbacks retain query-time evaluation. Generic migration validates source patterns and SEG round-trips and retains historical comments in residual C#. Public fixtures are entirely synthetic. Consumer validation is required.
+
+## Tranche 16A — conservative existing-syntax helper migration
+
+Selective private helper preview using existing statement emitter and helper verification. Public API is preserved by leaving public/protected/static/override methods in C#; no new syntax. Unsupported/uncertified functions remain untouched, including lambda/cycle construction, using and ref calls. Actual migration count is determined locally by the preview; do not force conversion of the entire inventory. Residual AST/comment audit, deterministic preview, translation audit and consumer compilation required. Public test fixtures synthetic only.

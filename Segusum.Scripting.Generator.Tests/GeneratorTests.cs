@@ -974,6 +974,91 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public void PrivateHelpers_SelectiveMigrationPreservesSignaturesAndResidual()
+    {
+        const string functions = """
+            world game
+            def existing ret bool:
+                ret true
+            end
+            """;
+        const string source = """
+            partial class World
+            {
+                private bool ready;
+                // exterior note stays in C#
+                private bool checkReady()
+                {
+                    // interior note moves with the function
+                    return ready;
+                }
+                bool inverseReady()
+                {
+                    return !checkReady();
+                }
+                private void changeReady(bool value)
+                {
+                    ready = value;
+                }
+                public bool PublicCheck() { return checkReady(); }
+                private static bool StaticCheck() { return true; }
+                private void Update(ref bool value) { value = false; }
+                private void Lambda() { System.Action callback = () => { }; }
+                private void Loop() { while (ready) { ready = false; } }
+                private bool existing() { return false; }
+            }
+            """;
+        var input = new[] { new DslSource("Helpers.cs", source) };
+        var migrated = CSharpToSegTranspiler.MigratePrivateHelpers(new DslSource("Functions.seg", functions), input);
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(new[] { "checkReady", "inverseReady", "changeReady" }, migrated.Migrated);
+        Assert.Equal(6, migrated.Retained.Count);
+        Assert.StartsWith(functions, migrated.SegText);
+        var residual = migrated.RemainingCSharp["Helpers.cs"];
+        Assert.Contains("// exterior note stays in C#", residual);
+        Assert.DoesNotContain("// interior note", residual);
+        Assert.Contains("// interior note moves with the function", migrated.SegText);
+        Assert.Contains("public bool PublicCheck() { return checkReady(); }", residual);
+        Assert.Contains("private static bool StaticCheck()", residual);
+        Assert.Contains("private void Update(ref bool value)", residual);
+        Assert.Contains("private void Lambda()", residual);
+        Assert.Contains("private void Loop()", residual);
+        Assert.Contains("private bool existing()", residual);
+        Assert.DoesNotContain("private bool checkReady()", residual);
+        Assert.DoesNotContain("bool inverseReady()", residual);
+        Assert.DoesNotContain("private void changeReady(", residual);
+        var result = Run(migrated.SegText, "private bool ready; public bool PublicCheck() => checkReady();");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var again = CSharpToSegTranspiler.MigratePrivateHelpers(new DslSource("Functions.seg", functions), input);
+        Assert.Equal(migrated.SegText, again.SegText);
+        Assert.Equal(residual, again.RemainingCSharp["Helpers.cs"]);
+    }
+
+    [Fact]
+    public void PrivateHelpers_DoesNotRemoveOverloadsOrSpecialMethods()
+    {
+        const string source = """
+            partial class World
+            {
+                private bool shared() { return true; }
+                private bool shared(int value) { return value == 0; }
+                private bool safe() { return true; }
+                protected override void configureObjectLinks() { }
+                private void ByRefCall() { Update(ref state); }
+                private void UsingResource() { using (resource()) { helper(); } }
+            }
+            """;
+        var migrated = CSharpToSegTranspiler.MigratePrivateHelpers(new DslSource("Functions.seg", "world game\n"),
+            new[] { new DslSource("Helpers.cs", source) });
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal("safe", Assert.Single(migrated.Migrated));
+        Assert.Equal(5, migrated.Retained.Count);
+        Assert.Contains("private bool shared()", migrated.RemainingCSharp["Helpers.cs"]);
+        Assert.Contains("private bool shared(int value)", migrated.RemainingCSharp["Helpers.cs"]);
+    }
+
     private const string ExplanationLinksEntities = """
         world game
         explanation sampleA:
