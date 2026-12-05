@@ -78,6 +78,23 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         var sb = new StringBuilder(SegusumGeneratedSource.Marker + "\n#nullable enable\n#line hidden\nusing Seg;\nusing System.Linq;\nusing static Seg.Utils;\n");
         sb.Append("namespace ").Append(world.ContainingNamespace.ToDisplayString()).Append(";\n\n");
         sb.Append("partial class ").Append(world.Name).AppendLine("\n{");
+        foreach (var room in declarations.OfType<RoomDeclaration>())
+        {
+            EmitLine(sb, room.Span);
+            sb.Append(" private Room ").Append(Name(room.Name)).AppendLine(" = new Room");
+            sb.AppendLine(" {");
+            foreach (var property in room.Properties)
+            {
+                DslRoomSemantics.TryGetString(property.Value, out var literal, out var translated);
+                EmitLine(sb, property.Span);
+                sb.Append("  ").Append(property.Name).Append(" = ").Append(Emit(literal, binder.Model));
+                if (translated) sb.Append(".translatable()");
+                sb.AppendLine(",");
+                EmitDefaultLine(sb);
+            }
+            sb.AppendLine(" };");
+            EmitDefaultLine(sb);
+        }
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             EmitLine(sb, state.Span);
