@@ -60,6 +60,7 @@ public sealed record BeforeRoomChangeDeclaration(IReadOnlyList<DslStatement> Bod
 public sealed record AfterActionExecutedDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record BeforeActionExecutedDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record StartGameDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
+public sealed record InvariantConditionsDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record StartStateDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record CycleDeclaration(string Variable,SourceSpan Span) : DslDeclaration(Span)
 {

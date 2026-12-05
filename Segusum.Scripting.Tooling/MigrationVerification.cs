@@ -115,6 +115,7 @@ public static class MigrationVerifier
                     if (room.RoomChanged != null) CollectDslNamedCutscenes(room.RoomChanged.Body, source.Path, result);
                     break;
                 case FunctionDeclaration function: CollectDslNamedCutscenes(function.Body, source.Path, result); break;
+                case InvariantConditionsDeclaration invariant: CollectDslNamedCutscenes(invariant.Body, source.Path, result); break;
                 case CycleElementDeclaration element: CollectDslNamedCutscenes(element.Body, source.Path, result); break;
             }
         }
@@ -244,10 +245,15 @@ public static class MigrationVerifier
             else
             {
                 if (target[i] is IfStatement) return Fail("Unexpected conditional.");
+                if (original[i] is ReturnStatementSyntax { Expression: { } sourceReturn } && target[i] is ReturnStatement { Expression: { } targetReturn })
+                {
+                    if (!CompareAspectCondition(sourceReturn, targetReturn)) return Fail("Return expression changed at source line " + original[i].GetLocation().GetLineSpan().StartLinePosition.Line);
+                    continue;
+                }
                 var effects = new List<string>();
                 CollectCSharpHandlerEffects(new[] { original[i] }, effects);
                 var check = SequenceCheck("aspects statement", effects, ExtractDslHandlerEffects(new[] { target[i] }));
-                if (check.Status != EquivalenceStatus.Pass) return check;
+                if (check.Status != EquivalenceStatus.Pass) return Fail("Source line " + (original[i].GetLocation().GetLineSpan().StartLinePosition.Line + 1) + ": " + check.Detail);
             }
         }
         return new("aspects body", EquivalenceStatus.Pass);
@@ -495,6 +501,7 @@ public static class MigrationVerifier
             switch (declaration)
             {
                 case HandlerDeclaration handler: CollectDslMarkHappenedOnce(handler.Body, source.Path, result); break;
+                case InvariantConditionsDeclaration invariant: CollectDslMarkHappenedOnce(invariant.Body, source.Path, result); break;
                 case RoomDeclaration room:
                     CollectDslMarkHappenedOnce(DslRoomSemantics.ValueAndPreparationStatements(room), source.Path, result);
                     if (room.RoomChanged != null) CollectDslMarkHappenedOnce(room.RoomChanged.Body, source.Path, result);
@@ -537,6 +544,7 @@ public static class MigrationVerifier
             switch (declaration)
             {
                 case HandlerDeclaration handler: CollectDslMarkHappened(handler.Body, source.Path, result); break;
+                case InvariantConditionsDeclaration invariant: CollectDslMarkHappened(invariant.Body, source.Path, result); break;
                 case RoomDeclaration room:
                     CollectDslMarkHappened(DslRoomSemantics.ValueAndPreparationStatements(room), source.Path, result);
                     if (room.RoomChanged != null) CollectDslMarkHappened(room.RoomChanged.Body, source.Path, result);
@@ -1449,6 +1457,7 @@ public static class MigrationVerifier
         switch (declaration)
         {
             case HandlerDeclaration handler: CollectDslDialogues(handler.Body, path, result); break;
+            case InvariantConditionsDeclaration invariant: CollectDslDialogues(invariant.Body, path, result); break;
             case RoomDeclaration room:
                 CollectDslDialogues(DslRoomSemantics.ValueAndPreparationStatements(room), path, result);
                 if (room.RoomChanged != null) CollectDslDialogues(room.RoomChanged.Body, path, result);

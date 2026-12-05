@@ -45,6 +45,7 @@ public sealed class DslSourceStringExtractor
                 if (declaration is AfterActionExecutedDeclaration afterActionExecuted) Walk(afterActionExecuted.Body, result, relativePath);
                 if (declaration is BeforeActionExecutedDeclaration beforeActionExecuted) Walk(beforeActionExecuted.Body, result, relativePath);
                 if (declaration is StartGameDeclaration startGame) Walk(startGame.Body, result, relativePath);
+                if (declaration is InvariantConditionsDeclaration invariant) Walk(invariant.Body, result, relativePath);
             }
         }
         return result.GroupBy(x => x.Value, StringComparer.Ordinal).Select(x => x.First()).ToArray();

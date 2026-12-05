@@ -115,6 +115,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var before in declarations.OfType<BeforeActionExecutedDeclaration>().Take(1)) EmitBeforeActionExecuted(sb, before, binder.Model);
         foreach (var start in declarations.OfType<StartGameDeclaration>().Take(1)) EmitStartGame(sb, start, binder.Model);
         foreach (var start in declarations.OfType<StartStateDeclaration>().Take(1)) EmitStartState(sb, start, binder.Model);
+        foreach (var invariant in declarations.OfType<InvariantConditionsDeclaration>().Take(1)) EmitInvariantConditions(sb, invariant, binder.Model);
         EmitRoomPreparation(sb, declarations, binder.Model);
         EmitRoomValue(sb, declarations, binder.Model, "dynamicRoomName", "string", r => r.DynamicName);
         EmitRoomValue(sb, declarations, binder.Model, "getRoomCycle", "Cycle", r => r.RoomCycle);
@@ -177,6 +178,14 @@ public sealed class SegusumGenerator : IIncrementalGenerator
     {
         EmitLine(sb, declaration.Span);
         sb.AppendLine(" public override void setStartState()");
+        sb.AppendLine(" {"); EmitDefaultLine(sb);
+        foreach (var statement in declaration.Body) EmitStatement(sb, statement, "  ", null, model);
+        sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
+    }
+    private static void EmitInvariantConditions(StringBuilder sb, InvariantConditionsDeclaration declaration, BoundModel model)
+    {
+        EmitLine(sb, declaration.Span);
+        sb.AppendLine(" public override void invariantConditions()");
         sb.AppendLine(" {"); EmitDefaultLine(sb);
         foreach (var statement in declaration.Body) EmitStatement(sb, statement, "  ", null, model);
         sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
@@ -442,6 +451,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNested(b.Body),
         StartGameDeclaration s => FindNested(s.Body),
         StartStateDeclaration s => FindNested(s.Body),
+        InvariantConditionsDeclaration s => FindNested(s.Body),
         RoomDeclaration r => FindNested(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNested(a.Body),
         PrepareDialogDeclaration a => FindNested(a.Body),
@@ -464,6 +474,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         BeforeActionExecutedDeclaration b => FindNamedCutscenes(b.Body),
         StartGameDeclaration s => FindNamedCutscenes(s.Body),
         StartStateDeclaration s => FindNamedCutscenes(s.Body),
+        InvariantConditionsDeclaration s => FindNamedCutscenes(s.Body),
         RoomDeclaration r => FindNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
         PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),

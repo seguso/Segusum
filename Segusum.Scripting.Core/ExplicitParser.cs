@@ -105,6 +105,7 @@ public static partial class DslParser
                     case "after-action-executed": result.Add(profile.Measure("ParseDeclaration.after-action-executed", () => new AfterActionExecutedDeclaration(ParseBody(true), span))); break;
                     case "before-action-executed": result.Add(profile.Measure("ParseDeclaration.before-action-executed", () => new BeforeActionExecutedDeclaration(ParseBody(true), span))); break;
                     case "start-game": result.Add(profile.Measure("ParseDeclaration.start-game", () => new StartGameDeclaration(ParseBody(true), span))); break;
+                    case "invariant-conditions": result.Add(profile.Measure("ParseDeclaration.invariant-conditions", () => new InvariantConditionsDeclaration(ParseBody(true), span))); break;
                     case "start-state": result.Add(profile.Measure("ParseDeclaration.start-state", () => new StartStateDeclaration(ParseBody(true), span))); break;
                     case "add": result.Add(profile.Measure("ParseDeclaration.add", () => ParseCycleElement(span))); break;
                     case "var": { var token = WordToken(); Need("="); Need("new-cycle"); result.Add(profile.Measure("ParseDeclaration.var", () => new CycleDeclaration(token.Text, span) { VariableSpan = token.Span })); break; }

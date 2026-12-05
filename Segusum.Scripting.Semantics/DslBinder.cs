@@ -286,6 +286,7 @@ public sealed class DslBinder
                 case BeforeActionExecutedDeclaration b: profile.MeasureAction("BindBeforeActionExecuted", () => BindBeforeActionExecuted(b)); break;
                 case StartGameDeclaration s: profile.MeasureAction("BindStartGame", () => BindParameterlessLifecycle(s.Body)); break;
                 case StartStateDeclaration s: profile.MeasureAction("BindStartState", () => BindParameterlessLifecycle(s.Body)); break;
+                case InvariantConditionsDeclaration s: profile.MeasureAction("BindInvariantConditions", () => BindPreparation(s.Body, null, s.Span)); break;
             }
         }
         profile.AddPhase("Bind declarations total", Stopwatch.GetTimestamp() - phase);
@@ -298,6 +299,7 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateBeforeActionExecuted", () => CheckDuplicateBeforeActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
         profile.MeasureAction("CheckDuplicateStartState", () => CheckDuplicateStartState(declarations));
+        CheckInvariantConditions(declarations);
         CheckPreparationOverrides(declarations);
         CheckRoomValueOverrides(declarations);
         bindCancellation.ThrowIfCancellationRequested();
@@ -446,6 +448,7 @@ public sealed class DslBinder
         BeforeActionExecutedDeclaration b => b.Body,
         StartGameDeclaration s => s.Body,
         StartStateDeclaration s => s.Body,
+        InvariantConditionsDeclaration s => s.Body,
         RoomDeclaration r => DslRoomSemantics.ValueAndPreparationStatements(r).ToArray(),
         DefaultPrepareRoomDeclaration a => a.Body,
         PrepareDialogDeclaration a => a.Body,
@@ -1578,6 +1581,16 @@ public sealed class DslBinder
     { foreach (var item in declarations.OfType<BeforeActionExecutedDeclaration>().Skip(1)) Report("SEGDSL336", "Duplicate before-action-executed declaration for the same world.", item.Span); }
     private void CheckDuplicateStartGame(IEnumerable<DslDeclaration> declarations)
     { foreach (var item in declarations.OfType<StartGameDeclaration>().Skip(1)) Report("SEGDSL337", "Duplicate start-game declaration for the same world.", item.Span); }
+    private void CheckInvariantConditions(IEnumerable<DslDeclaration> declarations)
+    {
+        var items = declarations.OfType<InvariantConditionsDeclaration>().ToArray();
+        foreach (var item in items.Skip(1))
+            Report("SEGDSL342", "Duplicate invariant-conditions declaration for the same world.", item.Span);
+        if (items.Length != 0 && world.GetMembers("invariantConditions").OfType<IMethodSymbol>()
+            .Any(m => m.Parameters.Length == 0 && !SegusumGeneratedSource.IsGenerated(m)))
+            Report("SEGDSL342", "invariant-conditions collides with an existing C# invariantConditions method.", items[0].Span);
+    }
+
     private void CheckDuplicateStartState(IEnumerable<DslDeclaration> declarations)
     {
         var items = declarations.OfType<StartStateDeclaration>().ToArray();
@@ -1662,6 +1675,7 @@ public sealed class DslBinder
         CycleElementDeclaration c => FindNamedCutscenes(c.Body),
         BeforeRoomChangeDeclaration b => FindNamedCutscenes(b.Body),
         AfterActionExecutedDeclaration a => FindNamedCutscenes(a.Body),
+        InvariantConditionsDeclaration s => FindNamedCutscenes(s.Body),
         RoomDeclaration r => FindNamedCutscenes(DslRoomSemantics.ValueAndPreparationStatements(r)),
         DefaultPrepareRoomDeclaration a => FindNamedCutscenes(a.Body),
         PrepareDialogDeclaration a => FindNamedCutscenes(a.Body),

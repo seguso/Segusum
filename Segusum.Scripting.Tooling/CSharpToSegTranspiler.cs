@@ -1371,7 +1371,12 @@ public static partial class CSharpToSegTranspiler
         if (name is "finishGame" or "finish") { sb.Append(indent).AppendLine("finish-game"); return; }
         if (name == "doNotAdvanceTime") { sb.Append(indent).AppendLine("do-not-advance-time"); return; }
         if (name == "preventRoomChange") { sb.Append(indent).AppendLine("prevent-room-change"); return; }
-        if (name == "setIfNeverHappened") { sb.Append(indent).Append("mark-happened-once ").AppendLine(Nested(invocation.ArgumentList.Arguments[0].Expression)); return; }
+        if (name is "setIfNeverHappened" or "Seg.Utils.setIfNeverHappened" or "Utils.setIfNeverHappened" or "global::Seg.Utils.setIfNeverHappened")
+        {
+            if (invocation.ArgumentList.Arguments.Count != 1 || !invocation.ArgumentList.Arguments[0].RefKindKeyword.IsKind(SyntaxKind.RefKeyword))
+            { Unsupported(invocation, diagnostics, "setIfNeverHappened requires one ref argument.", partial, sb, level); return; }
+            sb.Append(indent).Append("mark-happened-once ").AppendLine(Nested(invocation.ArgumentList.Arguments[0].Expression)); return;
+        }
         try { sb.Append(indent).AppendLine(Expression(invocation)); }
         catch (InvalidOperationException ex) { Unsupported(invocation, diagnostics, ex.Message, partial, sb, level); }
     }

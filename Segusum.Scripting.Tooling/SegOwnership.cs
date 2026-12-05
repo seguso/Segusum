@@ -164,6 +164,7 @@ public static class SegOwnership
             BeforeActionExecutedDeclaration => new[] { "beforeActionExecuted" },
             StartGameDeclaration => new[] { "startGameCutScene" },
             StartStateDeclaration => new[] { "setStartState" },
+            InvariantConditionsDeclaration => new[] { "invariantConditions" },
             RoomDeclaration r => new[] { r.Preparation != null ? "prepareRoom" : null, r.DynamicName != null ? "dynamicRoomName" : null, r.RoomCycle != null ? "getRoomCycle" : null }.OfType<string>(),
             DefaultPrepareRoomDeclaration => new[] { "prepareRoom" },
             PrepareDialogDeclaration => new[] { "prepareDialog" },
@@ -494,6 +495,7 @@ public static class SegOwnership
             case BeforeActionExecutedDeclaration beforeAction: WalkStatements(beforeAction.Body, cycles, scenes, refs); break;
             case StartGameDeclaration startGame: WalkStatements(startGame.Body, cycles, scenes, refs); break;
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
+            case InvariantConditionsDeclaration invariant: WalkStatements(invariant.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
             case RoomDeclaration room:
                 Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs);

@@ -215,6 +215,7 @@ public static class SegDocumentMerger
             case BeforeActionExecutedDeclaration: key = "before-action-executed"; break;
             case StartGameDeclaration: key = "start-game"; break;
             case StartStateDeclaration: key = "start-state"; break;
+            case InvariantConditionsDeclaration: key = "invariant-conditions"; break;
             case DefaultPrepareRoomDeclaration: key = "default-prepare-room"; break;
             case PrepareDialogDeclaration: key = "prepare-dialog"; break;
             case HandlerDeclaration handler: key = handler.Kind + ":" + handler.First + ":" + handler.Second + ":" + handler.Target; break;
