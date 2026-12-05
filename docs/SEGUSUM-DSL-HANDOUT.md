@@ -582,3 +582,26 @@ end
 Both declare private instance fields of the existing `Aspect` and `AlternatePosition` types. The sole required property is a constant nonempty string `serId`; it is not translated. IDs are unique within each type's own domain, including coexisting authored C# initializers. Rename changes field names and semantic references, never the ID. Runtime registration and savegame lookups remain unchanged.
 
 `migrate-visuals INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` uses the shared selective Roslyn migration to produce `Aspects.seg` and residual C# without editing the input. It accepts parameterless object initializers, preserves source order, associated comments including XML documentation, and verifies decoded values and residual C# equivalence. Other declarations remain C#. Validate locally before applying.
+
+## Explanation and text-input declarations (14D)
+
+```seg
+explanation exampleReason:
+    serId = "stable-reason"
+    text = "Example reason"
+end
+explanation-with-cont exampleContinuation:
+    serId = "stable-continuation"
+    text = "Example continuation..."
+end
+text-input exampleQuestion:
+    serId = "stable-question"
+    shortTitle = "Example title"
+    longIntro = "Example prompt"
+    preamboloExplanation = "Example follow-up"
+end
+```
+
+All values are constant strings. The explanation kinds require serId and text; text-input requires serId, shortTitle, longIntro and optionally introBeforeSecondTextbox and preamboloExplanation. Omitted arguments retain the existing runtime constructor defaults. The generator uses the existing constructors and applies implicit translation to all text fields, not IDs. IDs are compared ordinally, never trimmed or rewritten on rename; uniqueness is checked per reflection lookup domain, including constant IDs of coexisting authored C# fields. No changes to handler registration, continuation logic, serialization or rendering.
+
+`migrate-text-entities INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` selectively previews constructor-only declarations (explicit or target-typed new), with positional explanation arguments and positional or named TextInput arguments. It rejects unexpected translation markers, unsupported argument forms and missing required values instead of changing semantics. It verifies parsed declaration values, preserves associated comments and residual C# members, and writes Explanations.seg and TextInputs.seg separately. It never writes to the original source. Templates, fillers, verbs and cutscene IDs are not selected.

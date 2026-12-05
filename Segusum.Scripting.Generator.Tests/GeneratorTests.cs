@@ -785,6 +785,187 @@ public sealed class GeneratorTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string ExampleTextEntities = """
+        world game
+        explanation sampleReason:
+            serId = "reason-id "
+            text = "Sample reason[[annotation]]"
+        end
+        explanation-with-cont sampleContinuation:
+            serId = "cont-id"
+            text = "Sample continuation..."
+        end
+        text-input sampleQuestion:
+            serId = "question-id"
+            shortTitle = "Sample title"
+            longIntro = "Sample prompt"
+            preamboloExplanation = "Sample follow-up"
+        end
+        def reason ret Explanation:
+            ret sampleReason
+        end
+        def continuation ret ExplanationWithCont:
+            ret sampleContinuation
+        end
+        def question ret TextInput:
+            ret sampleQuestion
+        end
+        """;
+
+    [Fact]
+    public void TextEntityDeclarations_GeneratePrivateFieldsAndOriginalConstructors()
+    {
+        var result = Run(ExampleTextEntities, "public Explanation ReasonFromCSharp() => sampleReason; public ExplanationWithCont ContinuationFromCSharp() => sampleContinuation; public TextInput QuestionFromCSharp() => sampleQuestion;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var world = result.Compilation.GetTypeByMetadataName("Demo.World")!;
+        foreach (var (name, type) in new[] {
+            ("sampleReason", "Seg.Explanation"), ("sampleContinuation", "Seg.ExplanationWithCont"), ("sampleQuestion", "Seg.TextInput") })
+        {
+            var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(world.GetMembers(name)));
+            Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+            Assert.False(field.IsStatic);
+            Assert.Equal(type, field.Type.ToDisplayString());
+        }
+        var code = Generated(result);
+        Assert.Contains("new Explanation(\"reason-id \", \"Sample reason[[annotation]]\".translatable())", code);
+        Assert.Contains("new ExplanationWithCont(\"cont-id\", \"Sample continuation...\".translatable())", code);
+        Assert.Contains("new TextInput(serId: \"question-id\", shortTitle: \"Sample title\".translatable(), longIntro: \"Sample prompt\".translatable(), preamboloExplanation: \"Sample follow-up\".translatable())", code);
+        Assert.DoesNotContain("introBeforeSecondTextbox:", code);
+        Assert.DoesNotContain("\"reason-id \".translatable()", code);
+        var allOptions = Run(ExampleTextEntities.Replace("    preamboloExplanation =", "    introBeforeSecondTextbox = \"Second prompt\"\n    preamboloExplanation ="));
+        Assert.Empty(allOptions.Diagnostics);
+        AssertGeneratedCompilationSucceeds(allOptions);
+        Assert.Contains("introBeforeSecondTextbox: \"Second prompt\".translatable()", Generated(allOptions));
+    }
+
+    [Fact]
+    public void TextEntityDeclarations_RejectInvalidIdsPropertiesAndCollisions()
+    {
+        foreach (var (source, message) in new[]
+        {
+            (ExampleTextEntities.Replace("serId = \"reason-id \"", "serId = \"\""), "serId must be a non-empty"),
+            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "extra = \"x\""), "Unknown or unsupported text entity property"),
+            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "text = 42"), "requires a constant string"),
+            (ExampleTextEntities.Replace("    longIntro = \"Sample prompt\"\n", ""), "Missing required text entity property 'longIntro'"),
+            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "text = \"a\"\n    text = \"b\""), "Duplicate text entity property"),
+            (ExampleTextEntities + "\nexplanation otherReason:\n    serId = \"reason-id \"\n    text = \"Another reason\"\nend\n", "Duplicate explanation serId"),
+            (ExampleTextEntities + "\ntext-input otherQuestion:\n    serId = \"question-id\"\n    shortTitle = \"Other\"\n    longIntro = \"Prompt\"\nend\n", "Duplicate text-input serId"),
+            (ExampleTextEntities.Replace("sampleContinuation", "sampleReason"), "Duplicate or normalized-colliding text entity")
+        })
+            Assert.Contains(Run(source).Diagnostics, d => d.GetMessage().Contains(message, StringComparison.Ordinal));
+        Assert.Contains(Run(ExampleTextEntities, "private Explanation other = new(\"reason-id \", \"other\");").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate explanation serId"));
+        Assert.Contains(Run(ExampleTextEntities, "private TextInput other = new TextInput(longIntro: \"prompt\", serId: \"question-id\", shortTitle: \"title\");").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate text-input serId"));
+        Assert.Contains(Run(ExampleTextEntities, "private Explanation sampleReason = new Explanation(\"other\", \"Other\");").Diagnostics,
+            d => d.GetMessage().Contains("already has a C# declaration"));
+        var distinctWhitespace = Run(ExampleTextEntities + "\nexplanation otherReason:\n    serId = \"reason-id\"\n    text = \"Other\"\nend\n");
+        Assert.Empty(distinctWhitespace.Diagnostics);
+        AssertGeneratedCompilationSucceeds(distinctWhitespace);
+    }
+
+    [Fact]
+    public void TextEntityDeclarations_MixedLanguageReferencesAndRename()
+    {
+        var result = Run(ExampleTextEntities, "public Explanation ReasonFromCSharp() => sampleReason; public ExplanationWithCont ContinuationFromCSharp() => sampleContinuation; public TextInput QuestionFromCSharp() => sampleQuestion;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", ExampleTextEntities) });
+        var lines = ExampleTextEntities.Split('\n');
+        foreach (var (kind, name, newName) in new[]
+        {
+            ("explanation", "sampleReason", "renamedReason"),
+            ("explanation-with-cont", "sampleContinuation", "renamedContinuation"),
+            ("text-input", "sampleQuestion", "renamedQuestion")
+        })
+        {
+            var line = Array.FindIndex(lines, x => x.StartsWith(kind + " " + name + ":", StringComparison.Ordinal)) + 1;
+            var column = lines[line - 1].IndexOf(name, StringComparison.Ordinal) + 1;
+            var definition = workspace.GetDefinition("test.seg", line, column);
+            Assert.NotNull(definition);
+            Assert.Equal(kind, definition!.DslSymbol!.Kind);
+            var references = workspace.FindReferences("test.seg", line, column);
+            Assert.Contains(references, r => r.Location.Language == "CSharp");
+            Assert.Contains(references, r => r.Location.Language == "Segusum");
+            var rename = workspace.RenameSymbol("test.seg", line, column, newName);
+            Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+            Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+            Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && lines[e.Span.Line - 1].TrimStart().StartsWith("serId", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void TextEntityDeclarations_MigrateExplicitImplicitNamedAndOptionalConstructors()
+    {
+        const string input = """
+            partial class World
+            {
+                // not part of migration
+                int untouched = 2;
+
+                /// <summary>Reason documentation.</summary>
+                Explanation sampleReason = new Explanation("reason-id ", "Sample reason[[annotation]]".translatable()); // rationale
+                ExplanationWithCont sampleContinuation = new("cont-id", "Sample continuation...".translatable());
+                TextInput sampleQuestion = new TextInput(
+                    serId: "question-id",
+                    shortTitle: "Sample title".translatable(),
+                    // belongs to the prompt
+                    longIntro: "Sample prompt".translatable(),
+                    preamboloExplanation: "Sample follow-up".translatable()
+                );
+                // belongs to residual
+                int other = 3;
+            }
+            """;
+        var migrated = ObjectDeclarationMigration.MigrateTextEntities("sample.cs", input, "game");
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(2, migrated.ExplanationCount);
+        Assert.Equal(1, migrated.TextInputCount);
+        Assert.Equal(2, migrated.SegFiles.Count);
+        var explanations = migrated.SegFiles["Explanations.seg"];
+        var questions = migrated.SegFiles["TextInputs.seg"];
+        Assert.Contains("serId = \"reason-id \"", explanations);
+        Assert.Contains("Sample reason[[annotation]]", explanations);
+        Assert.Contains("/// <summary>Reason documentation.</summary>", explanations);
+        Assert.Contains("// rationale", explanations);
+        Assert.Contains("// belongs to the prompt", questions);
+        Assert.Contains("preamboloExplanation = \"Sample follow-up\"", questions);
+        Assert.DoesNotContain("introBeforeSecondTextbox", questions);
+        Assert.DoesNotContain("belongs to residual", explanations + questions);
+        Assert.DoesNotContain("not part of migration", explanations + questions);
+        Assert.Contains("// not part of migration", migrated.RemainingCSharp);
+        Assert.Contains("// belongs to residual", migrated.RemainingCSharp);
+        Assert.Contains("int other = 3;", migrated.RemainingCSharp);
+        Assert.DoesNotContain("sampleReason =", migrated.RemainingCSharp);
+        Assert.DoesNotContain("sampleQuestion =", migrated.RemainingCSharp);
+        var again = ObjectDeclarationMigration.MigrateTextEntities("sample.cs", input, "game");
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+        Assert.Equal(explanations, again.SegFiles["Explanations.seg"]);
+        Assert.Equal(questions, again.SegFiles["TextInputs.seg"]);
+        AssertGeneratedCompilationSucceeds(Run(explanations));
+        AssertGeneratedCompilationSucceeds(Run(questions));
+        var invalid = ObjectDeclarationMigration.MigrateTextEntities("sample.cs",
+            input.Replace("\"Sample reason[[annotation]]\".translatable()", "\"untranslated\""), "game");
+        Assert.False(invalid.Succeeded);
+        Assert.Empty(invalid.SegFiles);
+        Assert.False(ObjectDeclarationMigration.MigrateTextEntities("sample.cs",
+            input.Replace("preamboloExplanation:", "unknownParameter:"), "game").Succeeded);
+        var root = Path.Combine(Path.GetTempPath(), "seg-text-entity-translations-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var file in migrated.SegFiles) File.WriteAllText(Path.Combine(root, file.Key), file.Value);
+            var values = new Segusum.Translator.Core.DslSourceStringExtractor().Extract(root)
+                .Select(x => x.Value).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            Assert.Equal(new[] { "Sample continuation...", "Sample follow-up", "Sample prompt", "Sample reason[[annotation]]", "Sample title" }, values);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

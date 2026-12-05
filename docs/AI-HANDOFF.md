@@ -269,3 +269,7 @@ Static `object` and `character` declarations use constant text, bool, int and en
 ## Tranche 14C — visual declarations
 
 Approved `aspect` and `alternate-position` declarations each require a nonempty constant `serId`. They generate private instance fields of the existing runtime types; IDs are never translated and are unique within each type's separate savegame domain. No rendering, asset or registration logic changes. The generic `migrate-visuals` CLI shares selective Roslyn migration with objects/characters, preserving comments, source order and residual C# members. Local consumer validation remains required.
+
+## Tranche 14D — constructor-backed explanation and text-input declarations
+
+The approved `explanation`, `explanation-with-cont` and `text-input` declarations emit private instance fields using the original runtime constructors. Preserve exact IDs (including trailing spaces), original translated text, annotations and omitted optional arguments. Only the text properties are implicit translation entries. Template, Filler, verbs and named cutscene IDs are outside this migration. The selective `migrate-text-entities` command previews Explanations.seg, TextInputs.seg and residual C# with comment/AST/value audits; consumer must validate before applying. Public tests use synthetic examples only.
