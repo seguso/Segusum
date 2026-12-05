@@ -7,6 +7,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum audit-ownership <file.seg> --runtime-root DIR --history FILE [--apply]");
     Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
+    Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
     Console.WriteLine("segusum extract-new-seg-declarations <generated.seg> --runtime-root DIR --output FILE [--exclude FILE]...");
@@ -77,6 +78,23 @@ if (string.Equals(args[0], "migrate-rooms", StringComparison.OrdinalIgnoreCase))
     if (!roomsResult.Succeeded) return 1;
     File.WriteAllText(roomsOutput, roomsResult.SegText);
     Console.WriteLine($"Migrated {roomsResult.Rooms.Count} room declarations. Review preview before replacing source.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length != 5 || args[3] != "--output")
+    { Console.Error.WriteLine("Usage: migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg"); return 2; }
+    var aspectSource = Path.GetFullPath(args[1]);
+    var aspectRooms = Path.GetFullPath(args[2]);
+    var aspectOutput = Path.GetFullPath(args[4]);
+    if (File.Exists(aspectOutput) || new[] { aspectSource, aspectRooms, aspectOutput }.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
+    { Console.Error.WriteLine("Specify a new output file; neither input is overwritten."); return 2; }
+    var aspectResult = CSharpToSegTranspiler.MigrateRoomAspects(aspectSource, File.ReadAllText(aspectSource),
+        new DslSource(aspectRooms, File.ReadAllText(aspectRooms)));
+    foreach (var diagnostic in aspectResult.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!aspectResult.Succeeded) return 1;
+    File.WriteAllText(aspectOutput, aspectResult.SegText);
+    Console.WriteLine($"Migrated {aspectResult.Rooms.Count} room aspect blocks; comments={aspectResult.Comments}; round-trip OK. Preview only.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))
