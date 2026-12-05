@@ -234,3 +234,13 @@ must remain in the private repository.
 ## Preparation hook rename (13B follow-up)
 
 13B passed the consumer migration and build. The author approved `prepare-room`, `default-prepare-room`, `prepare-dialog` and C# `prepareRoom` / `prepareDialog`. The rename changes no scheduling or gameplay behavior. AST, generator, ownership, translators, tests, sample overrides and the migration output follow the new names. The historical C# migration input remains supported; old SEG keywords are intentionally not supported. Targeted regression verification is pending; keep the combined test budget at 120 seconds.
+
+## Room behavior blocks (13B follow-up)
+
+Approved nested dynamic-name, room-cycle and room-changed. The existing
+room handler model is normalized for binding and generation, not replaced.
+Value dispatch overrides preserve null fallback; implicit literal name
+translation and handler extraction supported. New generic preview tool
+emits three SEG groups (rooms and helper functions), residual C# sources
+and AST verification. No private game contents in engine. Local tests and
+consumer migration/build pending; combined test budget 120 seconds.

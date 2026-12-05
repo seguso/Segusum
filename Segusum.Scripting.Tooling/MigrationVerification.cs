@@ -495,6 +495,10 @@ public static class MigrationVerifier
             switch (declaration)
             {
                 case HandlerDeclaration handler: CollectDslMarkHappenedOnce(handler.Body, source.Path, result); break;
+                case RoomDeclaration room:
+                    CollectDslMarkHappenedOnce(DslRoomSemantics.ValueAndPreparationStatements(room), source.Path, result);
+                    if (room.RoomChanged != null) CollectDslMarkHappenedOnce(room.RoomChanged.Body, source.Path, result);
+                    break;
                 case FunctionDeclaration function: CollectDslMarkHappenedOnce(function.Body, source.Path, result); break;
                 case CycleElementDeclaration element: CollectDslMarkHappenedOnce(element.Body, source.Path, result); break;
             }
@@ -533,6 +537,10 @@ public static class MigrationVerifier
             switch (declaration)
             {
                 case HandlerDeclaration handler: CollectDslMarkHappened(handler.Body, source.Path, result); break;
+                case RoomDeclaration room:
+                    CollectDslMarkHappened(DslRoomSemantics.ValueAndPreparationStatements(room), source.Path, result);
+                    if (room.RoomChanged != null) CollectDslMarkHappened(room.RoomChanged.Body, source.Path, result);
+                    break;
                 case FunctionDeclaration function: CollectDslMarkHappened(function.Body, source.Path, result); break;
                 case CycleElementDeclaration element: CollectDslMarkHappened(element.Body, source.Path, result); break;
             }
@@ -1441,6 +1449,10 @@ public static class MigrationVerifier
         switch (declaration)
         {
             case HandlerDeclaration handler: CollectDslDialogues(handler.Body, path, result); break;
+            case RoomDeclaration room:
+                CollectDslDialogues(DslRoomSemantics.ValueAndPreparationStatements(room), path, result);
+                if (room.RoomChanged != null) CollectDslDialogues(room.RoomChanged.Body, path, result);
+                break;
             case FunctionDeclaration function: CollectDslDialogues(function.Body, path, result); break;
             case CycleElementDeclaration cycle: CollectDslDialogues(cycle.Body, path, result); break;
         }

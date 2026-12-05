@@ -497,3 +497,23 @@ room fields when using this migration. Validate the preview and build the
 consumer before deleting the original override source.
 
 The runtime hooks are named `prepareRoom(Room roomTarget)` and `prepareDialog()`. Room preparation runs before arrival narration and when building room responses, including without movement. These are preparation hooks, not room-change events. Historical C# names are accepted only by the migration tool.
+
+## Room behaviors
+
+Room declarations may contain one optional `dynamic-name:` (returns string),
+`room-cycle:` (returns Cycle), `room-changed:` (existing room-changed handler
+semantics), and `prepare-room:` block, each closed by end. The value blocks must
+return on every path; an absent block uses the existing null fallback in the
+generated override. Returned literal names are implicit translation entries.
+The room-changed block uses the existing handler registration and context,
+including i. Duplicate global/nested handlers for one room are rejected.
+Global room-changed handlers remain supported for worlds with C# room fields.
+The transition-oriented before-room-change stays global. Keep genuinely shared
+helpers as top-level def declarations.
+
+The preview command `migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR`
+relocates handler source, checks span-independent AST equivalence, verifies the
+C# name and cycle dispatches and named arguments, keeps all existing room data
+and preparation blocks, and emits three ordered SEG groups plus the residual
+C# files. It does not write to the original source paths. Local consumer build
+is required before committing migration output.

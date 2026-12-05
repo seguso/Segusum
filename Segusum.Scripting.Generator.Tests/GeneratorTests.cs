@@ -138,6 +138,150 @@ public sealed class GeneratorTests
         Assert.False(CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input.Replace("to == northRoom && !ready", "!ready && to == northRoom"), rooms).Succeeded);
     }
 
+    [Fact]
+    public void RoomBehaviors_GenerateTypedOverridesAndNestedRegistration()
+    {
+        const string input = """
+            world game
+            room hall:
+                roomId = "hall"
+                nameForMap = "Hall"
+                whatToSayWhenEnteringRoom = "Enter hall."
+                dynamic-name:
+                    if ready:
+                        ret "Bright hall"
+                    else:
+                        ret "Dark hall"
+                    end
+                end
+                prepare-room:
+                    count = 2
+                end
+                room-cycle:
+                    ret (makeCycle fresh=false)
+                end
+                room-changed:
+                    var cyc = new-cycle
+                    add cyc cidHall
+                        nar: Entry narrative.
+                    end
+                    next cyc
+                end
+            end
+            """;
+        var result = Run(input, "private bool ready; private int count; private Cycle makeCycle(bool fresh) => new Cycle();");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var root = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot();
+        var methods = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().ToArray();
+        foreach (var name in new[] { "dynamicRoomName", "getRoomCycle" })
+        {
+            var method = Assert.Single(methods, m => m.Identifier.ValueText == name);
+            Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseStatement("return null;"), method.Body!.Statements.Last()));
+        }
+        var registration = Assert.Single(root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>(),
+            call => call.Expression.ToString() == "addRoomChangedHandler");
+        Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseExpression("this.hall"), registration.ArgumentList.Arguments[0].Expression));
+        Assert.Contains("cidHall", Generated(result));
+        var parsed = DslParser.Parse(new DslSource("hall.seg", input));
+        var room = Assert.Single(parsed.Document.Declarations.OfType<RoomDeclaration>());
+        Assert.Equal(new[] { "Bright hall", "Dark hall" },
+            DslRoomSemantics.DynamicNameLiterals(room.DynamicName!.Body).Select(DslLiteralSemantics.Decode));
+        var directory = Path.Combine(Path.GetTempPath(), "seg-room-behaviors-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "hall.seg"), input);
+            var strings = new Segusum.Translator.Core.DslSourceStringExtractor().Extract(directory).Select(x => x.Value).ToArray();
+            Assert.Contains("Bright hall", strings);
+            Assert.Contains("Dark hall", strings);
+            Assert.Contains("Entry narrative.", strings);
+            Assert.DoesNotContain("hall", strings);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void RoomBehaviors_RejectDuplicatesWrongTypesMissingReturnsAndCSharpOverrides()
+    {
+        string Room(string blocks) => "world game\nroom hall:\n    roomId = \"hall\"\n    nameForMap = \"Hall\"\n    whatToSayWhenEnteringRoom = \"Enter hall.\"\n" + blocks + "\nend\n";
+        Assert.Contains(Run(Room("    dynamic-name:\n        ret 1\n    end")).Diagnostics, d => d.GetMessage().Contains("return type mismatch"));
+        Assert.Contains(Run(Room("    room-cycle:\n        ret 1\n    end")).Diagnostics, d => d.GetMessage().Contains("return type mismatch"));
+        Assert.Contains(Run(Room("    dynamic-name:\n    end")).Diagnostics, d => d.GetMessage().Contains("Every path"));
+        Assert.Contains(Run(Room("    dynamic-name:\n        ret \"One\"\n    end\n    dynamic-name:\n        ret \"Two\"\n    end")).Diagnostics,
+            d => d.GetMessage().Contains("Duplicate dynamic-name"));
+        Assert.Contains(Run(Room("    room-changed:\n    end") + "room-changed hall:\nend\n").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate room-changed"));
+        Assert.Contains(Run(Room("    room-cycle:\n        ret null\n    end"), "public override Cycle getRoomCycle(Room r) => null!;").Diagnostics,
+            d => d.GetMessage().Contains("getRoomCycle already has a C# override"));
+    }
+
+    [Fact]
+    public void RoomBehaviors_MigrateDispatchAndRelocateHandlersWithoutChangingBodies()
+    {
+        var rooms = new DslSource("rooms.seg", AspectRoomFixture);
+        var handlers = new DslSource("handlers.seg", """
+            world game
+            // handler rationale
+            room-changed northRoom:
+                nar: Welcome.
+            end
+            // helper rationale
+            def makeCycle fresh: bool ret Cycle:
+                var cyc = new-cycle
+                ret cyc
+            end
+            """);
+        var names = new DslSource("names.cs", """
+            partial class World
+            {
+                public override string dynamicRoomName(Room room)
+                {
+                    if (room == northRoom)
+                    {
+                        // name rationale
+                        return "Northern room".translatable();
+                    }
+                    else { return null; }
+                }
+                private int unchanged = 1;
+            }
+            """);
+        var cycles = new DslSource("cycles.cs", """
+            partial class World
+            {
+                public override Cycle getRoomCycle(Room room)
+                {
+                    var sh = new SwitchHelper();
+                    if (sh.equals(room, northRoom))
+                    {
+                        Cycle cyc = makeCycle(fresh: false);
+                        return cyc;
+                    }
+                    else { return null; }
+                }
+            }
+            """);
+        var migrated = CSharpToSegTranspiler.MigrateRoomBehaviors(rooms, handlers, names, cycles);
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(3, migrated.SegFiles.Count);
+        Assert.Equal(2, migrated.Rooms);
+        Assert.Equal(1, migrated.Names);
+        Assert.Equal(1, migrated.Cycles);
+        Assert.Equal(1, migrated.Handlers);
+        Assert.Equal(1, migrated.Helpers);
+        Assert.Contains("private int unchanged = 1;", migrated.RemainingNamesCSharp);
+        Assert.DoesNotContain("dynamicRoomName", migrated.RemainingNamesCSharp);
+        Assert.DoesNotContain("getRoomCycle", migrated.RemainingCyclesCSharp);
+        var combined = string.Join("\n", migrated.SegFiles.Select(s => s.Substring(s.IndexOf('\n') + 1)));
+        Assert.Contains("// handler rationale", combined);
+        Assert.Contains("// helper rationale", combined);
+        Assert.Contains("// name rationale", combined);
+        Assert.Contains("ret (makeCycle fresh=false)", combined);
+        AssertGeneratedCompilationSucceeds(Run(combined));
+        Assert.Equal(migrated.SegFiles, CSharpToSegTranspiler.MigrateRoomBehaviors(rooms, handlers, names, cycles).SegFiles);
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

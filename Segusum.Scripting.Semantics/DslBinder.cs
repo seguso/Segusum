@@ -1596,11 +1596,12 @@ public sealed class DslBinder
     {
         var handlers = declarations.OfType<HandlerDeclaration>().Where(x => x.Kind == "room-changed").ToArray();
         if (handlers.Length == 0) return;
+        var nested = handlers.Where(h => h.IsRoomMember).ToArray();
         if (semanticIndexes != null)
         {
             var targets = semanticIndexes.GetRoomChangedTargets();
             foreach (var handler in handlers)
-                if (dslRoomChangedTargets.Any(targets.Contains))
+                if (dslRoomChangedTargets.Any(targets.Contains) || handler.IsRoomMember && targets.Any(t => t.Name == Name(handler.First) && SymbolEqualityComparer.Default.Equals(t.ContainingType, world)))
                     Report("SEGDSL319", "Duplicate room-changed handler: the Room is already registered by C#.", handler.Span);
             return;
         }
@@ -1617,8 +1618,29 @@ public sealed class DslBinder
                 if (invocation.Expression is not Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax { Identifier.ValueText: "addRoomChangedHandler" } || invocation.ArgumentList.Arguments.Count == 0) continue;
                 var argument = invocation.ArgumentList.Arguments[0].Expression;
                 var symbol = model.GetSymbolInfo(argument).Symbol;
+                if (symbol == null && nested.Length != 0)
+                {
+                    // Authored C# may reference a room field that has not yet
+                    // been generated; only accept a bare name or this.member
+                    // in the actual target world.
+                    var fieldName = argument switch
+                    {
+                        Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax id => id.Identifier.ValueText,
+                        Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax { Expression: Microsoft.CodeAnalysis.CSharp.Syntax.ThisExpressionSyntax } member => member.Name.Identifier.ValueText,
+                        _ => null
+                    };
+                    var owner = invocation.Ancestors().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>().FirstOrDefault();
+                    if (fieldName != null && owner != null && SymbolEqualityComparer.Default.Equals(model.GetDeclaredSymbol(owner), world))
+                        foreach (var handler in nested.Where(h => Name(h.First) == fieldName))
+                            Report("SEGDSL319", "Duplicate room-changed handler: the Room is already registered by C#.", handler.Span);
+                }
+                else if (symbol != null)
+                {
+                    foreach (var handler in nested.Where(h => Name(h.First) == symbol.Name && SymbolEqualityComparer.Default.Equals(symbol.ContainingType, world)))
+                        Report("SEGDSL319", "Duplicate room-changed handler: the Room is already registered by C#.", handler.Span);
+                }
                 if (symbol == null || !dslRoomChangedTargets.Contains(symbol)) continue;
-                foreach (var handler in handlers) Report("SEGDSL319", "Duplicate room-changed handler: the Room is already registered by C#.", handler.Span);
+                foreach (var handler in handlers.Where(h => !h.IsRoomMember)) Report("SEGDSL319", "Duplicate room-changed handler: the Room is already registered by C#.", handler.Span);
             }
         }
     }
