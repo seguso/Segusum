@@ -492,6 +492,7 @@ public static class SegOwnership
             case StartGameDeclaration startGame: WalkStatements(startGame.Body, cycles, scenes, refs); break;
             case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
+            case RoomDeclaration room: Add(refs, room.Name); foreach (var p in room.Properties) AddExpression(p.Value, refs); break;
             case StateDeclaration state: Add(refs, state.Name); AddExpression(state.Initializer, refs); break;
         }
     }
