@@ -16,6 +16,108 @@ namespace Segusum.Scripting.Generator.Tests;
 
 public sealed class GeneratorTests
 {
+    private const string AspectRoomFixture = """
+        world game
+        room northRoom:
+            roomId = "north"
+            nameForMap = "North"
+            whatToSayWhenEnteringRoom = "North"
+        end
+        room southRoom:
+            roomId = "south"
+            nameForMap = "South"
+            whatToSayWhenEnteringRoom = "South"
+        end
+        """;
+
+    [Fact]
+    public void RoomAspects_GenerateGuardedDispatchAndExplicitFallback()
+    {
+        var source = AspectRoomFixture.Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
+            "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when ready:\n        count = 1\n    end\nend")
+            + "\ndefault-room-aspects:\n    count = 2\nend\nbefore-dialog-aspects:\n    count = 3\nend\n";
+        var result = Run(source, "private bool ready; private int count;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var generated = Generated(result);
+        Assert.Contains("if (__segRoomTarget == this.northRoom && (ready))", generated);
+        Assert.Contains("else", generated);
+        Assert.Contains("count = 1;", generated);
+        Assert.Contains("count = 2;", generated);
+        Assert.Contains("public override void beforeExecuteDialogSetAspects()", generated);
+        Assert.Contains("count = 3;", generated);
+        Assert.DoesNotContain("this.southRoom", generated);
+    }
+
+    [Fact]
+    public void RoomAspects_RejectDuplicateBlocksAndInvalidGuards()
+    {
+        var invalid = AspectRoomFixture.Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
+            "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when 42:\n    end\nend");
+        Assert.Contains(Run(invalid).Diagnostics, d => d.GetMessage().Contains("aspects when must be bool", StringComparison.Ordinal));
+        var duplicate = invalid.Replace("    aspects when 42:\n    end", "    aspects:\n    end\n    aspects:\n    end");
+        Assert.Contains(Run(duplicate).Diagnostics, d => d.GetMessage().Contains("Duplicate aspects block", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\ndefault-room-aspects:\nend\ndefault-room-aspects:\nend").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate default-room-aspects", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\nbefore-dialog-aspects:\nend",
+            "public override void beforeExecuteDialogSetAspects() { }").Diagnostics,
+            d => d.GetMessage().Contains("Dialog aspects already have a C# override", StringComparison.Ordinal));
+        Assert.Contains(Run(AspectRoomFixture + "\ndefault-room-aspects:\nend",
+            "public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room target) { }").Diagnostics,
+            d => d.GetMessage().Contains("Room aspects already have a C# override", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RoomAspects_MigrateExistingRoomsAndPreserveComments()
+    {
+        const string input = """
+            partial class World
+            {
+                public override void beforeRoomChangeManualAndAutoSetRoomAspects(Room to)
+                {
+                    // dispatch note
+                    if (to == southRoom)
+                    {
+                        count = 4;
+                    }
+                    else if (to == northRoom && !ready)
+                    {
+                        if (ready)
+                        {
+                            count = 1; // branch note
+                        }
+                        else
+                        {
+                            count = 2;
+                        }
+                    }
+                    else
+                    {
+                        count = 3;
+                    }
+                }
+                public override void beforeExecuteDialogSetAspects()
+                {
+                    count = 5;
+                }
+            }
+            """;
+        var rooms = new DslSource("rooms.seg", AspectRoomFixture);
+        var migrated = CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input, rooms);
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(2, migrated.Rooms.Count);
+        Assert.Equal(2, migrated.Comments);
+        Assert.Contains("// dispatch note", migrated.SegText);
+        Assert.Contains("// branch note", migrated.SegText);
+        Assert.Equal(migrated.SegText, CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input, rooms).SegText);
+        AssertGeneratedCompilationSucceeds(Run(migrated.SegText, "private bool ready; private int count;"));
+        var parsed = DslParser.Parse(new DslSource("rooms.seg", migrated.SegText));
+        Assert.Empty(parsed.Diagnostics);
+        Assert.Equal(new[] { "northRoom", "southRoom" }, parsed.Document.Declarations.OfType<RoomDeclaration>().Select(r => r.Name));
+        Assert.False(CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input.Replace("to == northRoom", "to == southRoom"), rooms).Succeeded);
+        Assert.False(CSharpToSegTranspiler.MigrateRoomAspects("aspects.cs", input.Replace("to == northRoom && !ready", "!ready && to == northRoom"), rooms).Succeeded);
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

@@ -197,14 +197,75 @@ public static class MigrationVerifier
         return new(csharp, dsl, checks);
     }
 
+    // For aspect migration preserve the actual nesting of every conditional,
+    // not just a flattened sequence of effects.
     internal static VerificationCheck CompareAspectBody(IEnumerable<StatementSyntax> source, IReadOnlyList<DslStatement> target)
     {
-        var effects = new List<string>();
-        CollectCSharpHandlerEffects(source, effects);
-        return SequenceCheck("aspects body", effects, ExtractDslHandlerEffects(target));
+        IEnumerable<StatementSyntax> Flatten(IEnumerable<StatementSyntax> statements)
+        {
+            foreach (var statement in statements)
+                if (statement is BlockSyntax block)
+                    foreach (var child in Flatten(block.Statements)) yield return child;
+                else if (statement is not EmptyStatementSyntax) yield return statement;
+        }
+        IEnumerable<StatementSyntax> Body(StatementSyntax s) =>
+            s is BlockSyntax block ? block.Statements : new[] { s };
+        VerificationCheck Fail(string detail) => new("aspects body", EquivalenceStatus.Fail, detail);
+        var original = Flatten(source).ToArray();
+        if (original.Length != target.Count) return Fail("Statement count mismatch.");
+        for (var i = 0; i < original.Length; i++)
+        {
+            if (original[i] is IfStatementSyntax conditional)
+            {
+                if (target[i] is not IfStatement migrated) return Fail("Conditional structure changed.");
+                var branches = new List<IfStatementSyntax>();
+                for (IfStatementSyntax? branch = conditional; branch != null; branch = branch.Else?.Statement as IfStatementSyntax)
+                    branches.Add(branch);
+                if (branches.Count != migrated.Branches.Count) return Fail("Conditional branch count changed.");
+                for (var j = 0; j < branches.Count; j++)
+                {
+                    if (!CompareAspectCondition(branches[j].Condition, migrated.Branches[j].Condition))
+                        return Fail("Conditional expression changed at source line " + branches[j].GetLocation().GetLineSpan().StartLinePosition.Line);
+                    var check = CompareAspectBody(Body(branches[j].Statement), migrated.Branches[j].Body);
+                    if (check.Status != EquivalenceStatus.Pass) return check;
+                }
+                var otherwise = branches[branches.Count - 1].Else?.Statement;
+                if ((otherwise == null) != (migrated.ElseBody == null)) return Fail("Else branch changed.");
+                if (otherwise != null)
+                {
+                    var check = CompareAspectBody(Body(otherwise), migrated.ElseBody!);
+                    if (check.Status != EquivalenceStatus.Pass) return check;
+                }
+            }
+            else
+            {
+                if (target[i] is IfStatement) return Fail("Unexpected conditional.");
+                var effects = new List<string>();
+                CollectCSharpHandlerEffects(new[] { original[i] }, effects);
+                var check = SequenceCheck("aspects statement", effects, ExtractDslHandlerEffects(new[] { target[i] }));
+                if (check.Status != EquivalenceStatus.Pass) return check;
+            }
+        }
+        return new("aspects body", EquivalenceStatus.Pass);
     }
+
     internal static bool CompareAspectCondition(ExpressionSyntax source, DslExpression target)
-        => CanonicalCSharpExpression(source.ToString()) == CanonicalDslExpression(target);
+    {
+        while (source is ParenthesizedExpressionSyntax p) source = p.Expression;
+        while (target is ParenthesizedExpression q) target = q.Expression;
+        if (source is BinaryExpressionSyntax binary)
+        {
+            var op = binary.OperatorToken.Text switch { "&&" => "and", "||" => "or", _ => binary.OperatorToken.Text };
+            return target is BinaryExpression t && t.Operator == op &&
+                CompareAspectCondition(binary.Left, t.Left) && CompareAspectCondition(binary.Right, t.Right);
+        }
+        if (source is PrefixUnaryExpressionSyntax unary)
+        {
+            var op = unary.OperatorToken.Text == "!" ? "not" : unary.OperatorToken.Text;
+            return target is UnaryExpression t && t.Operator == op && CompareAspectCondition(unary.Operand, t.Operand);
+        }
+        return CanonicalCSharpExpression(source.ToString()) == CanonicalDslExpression(target);
+    }
 
     public static VerificationCheck CompareHelperMethod(MethodDeclarationSyntax method, DslSource dslSource)
     {

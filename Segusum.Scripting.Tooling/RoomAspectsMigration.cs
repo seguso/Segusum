@@ -34,7 +34,7 @@ public static partial class CSharpToSegTranspiler
         if (parsed.Diagnostics.Count != 0 || parsed.Document.WorldId == null)
             return Fail("The target SEG document must parse without diagnostics.");
         var rooms = parsed.Document.Declarations.OfType<RoomDeclaration>().ToArray();
-        if (rooms.Length == 0 || rooms.Any(r => r.Aspects != null) ||
+        if (rooms.Length == 0 || rooms.Any(r => r.Aspects != null || r.Properties.Any(p => !DslRoomSemantics.TryGetString(p.Value, out _))) ||
             rooms.Select(r => r.Name).Distinct(StringComparer.Ordinal).Count() != rooms.Length ||
             parsed.Document.Declarations.Any(d => d is DefaultRoomAspectsDeclaration or BeforeDialogAspectsDeclaration))
             return Fail("Expected unique room declarations without existing aspects.");
@@ -48,8 +48,8 @@ public static partial class CSharpToSegTranspiler
         if (members.Count != 2 || members.Any(m => m is not MethodDeclarationSyntax))
             return Fail("The input must contain only the two aspect overrides.");
         var methods = members.OfType<MethodDeclarationSyntax>().ToArray();
-        var location = methods.SingleOrDefault(m => m.Identifier.ValueText == "beforeRoomChangeManualAndAutoSetRoomAspects");
-        var dialog = methods.SingleOrDefault(m => m.Identifier.ValueText == "beforeExecuteDialogSetAspects");
+        var location = methods.FirstOrDefault(m => m.Identifier.ValueText == "beforeRoomChangeManualAndAutoSetRoomAspects");
+        var dialog = methods.FirstOrDefault(m => m.Identifier.ValueText == "beforeExecuteDialogSetAspects");
         bool IsOverride(MethodDeclarationSyntax? m) => m?.Body != null &&
             m.Modifiers.Any(x => x.IsKind(SyntaxKind.OverrideKeyword)) &&
             m.ReturnType.ToString() == "void" && m.AttributeLists.Count == 0;

@@ -473,3 +473,25 @@ only. Legacy and ANTLR verification parsers are not extended in this tranche.
 The next tranche may attach aspects to rooms. Its fallback must execute
 only when the original final else would execute; do not reset every
 character, and preserve the original guard-dependent fallback behavior.
+
+## Room aspects (13B)
+
+A room can contain at most one optional `aspects:` block, or
+`aspects when (condition):` with a boolean guard. Optional singleton
+world declarations `default-room-aspects:` and `before-dialog-aspects:`
+use the normal statement syntax and end with end. A room match is tested
+before its guard; no matching applicable room executes the explicit default
+if present. No implicit character reset. Each body has its own local scope.
+The generator implements the existing two WorldBase overrides, with no
+runtime scheduling changes. Duplicate blocks and collisions with authored
+C# overrides are errors. Existing C#-only worlds remain unaffected.
+
+`migrate-room-aspects <source.cs> <rooms.seg> --output NEW.seg` previews an
+existing single dispatch chain over unique room fields, preserving static
+room properties and registration order, checking guard and nested-body
+round trips and retaining associated comments. Unsupported dispatch shapes
+fail closed. Preview does not delete or overwrite either input. Branch
+order is derived from room declarations: this is equivalent for distinct
+room instances with identity tests before guards. Consumers must not alias
+room fields when using this migration. Validate the preview and build the
+consumer before deleting the original override source.

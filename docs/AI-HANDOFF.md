@@ -219,3 +219,14 @@ markers for all three text properties. Both translators use shared room
 property semantics; no catalog writes. XDocIndexed excludes '+' entries,
 so untranslated generic entries do not hide legacy ID-based translations.
 This change is on main; local targeted tests and consumer build pending.
+
+## Room aspects tranche 13B (pending local validation)
+
+Approved syntax: aspects inside room, optional when guard, default-room-aspects
+and before-dialog-aspects at world scope. Existing overrides and all engine
+call sites unchanged. No implicit reset; fallback only when no room/guard
+matches. Candidate generator, binder, parser, migration preview and synthetic
+tests on main. Migration tool checks unique room dispatch with structural
+body/guard verification and comment association; author source not deleted
+until consumer build. Targeted tests only (120 s total). Private game sources
+must remain in the private repository.
