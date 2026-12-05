@@ -6,6 +6,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-csharp <file.cs> --world WORLD [--output FILE] [--audit] [--emit-partial] [--method NAME] [--context-root DIR] [--dry-run]");
     Console.WriteLine("segusum audit-ownership <file.seg> --runtime-root DIR --history FILE [--apply]");
     Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
+    Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
     Console.WriteLine("segusum extract-new-seg-declarations <generated.seg> --runtime-root DIR --output FILE [--exclude FILE]...");
@@ -45,6 +46,37 @@ if (string.Equals(args[0], "migrate-world-state", StringComparison.OrdinalIgnore
     File.WriteAllText(segOutput, migration.SegText);
     File.WriteAllText(residualOutput, migration.RemainingCSharp);
     Console.WriteLine($"Migrated {migration.Fields.Count} fields; start-state={migration.StartStateMigrated}. Review previews before replacing source.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-rooms", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
+    var source = Path.GetFullPath(args[1]);
+    string? worldId = null, output = null;
+    var className = "World";
+    for (var i = 2; i < args.Length; i++)
+    {
+        if (i + 1 == args.Length) { Console.Error.WriteLine("Missing option value: " + args[i]); return 2; }
+        var option = args[i]; var value = args[++i];
+        switch (option)
+        {
+            case "--world": worldId = value; break;
+            case "--class": className = value; break;
+            case "--output": output = Path.GetFullPath(value); break;
+            default: Console.Error.WriteLine("Unknown option: " + option); return 2;
+        }
+    }
+    if (string.IsNullOrWhiteSpace(worldId) || output == null || File.Exists(output) ||
+        string.Equals(source, output, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine("Specify --world and a new preview output path. The original C# is never overwritten.");
+        return 2;
+    }
+    var result = RoomDeclarationMigration.Migrate(source, File.ReadAllText(source), worldId, className);
+    foreach (var diagnostic in result.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!result.Succeeded) return 1;
+    File.WriteAllText(output, result.SegText);
+    Console.WriteLine($"Migrated {result.Rooms.Count} room declarations. Review preview before replacing source.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))
