@@ -33,9 +33,10 @@ public sealed class GeneratorTests
     [Fact]
     public void RoomAspects_GenerateGuardedDispatchAndExplicitFallback()
     {
-        var source = AspectRoomFixture.Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
+        var source = AspectRoomFixture.Replace("\r\n", "\n").Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
             "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when ready:\n        count = 1\n    end\nend")
             + "\ndefault-room-aspects:\n    count = 2\nend\nbefore-dialog-aspects:\n    count = 3\nend\n";
+        Assert.Contains("aspects when ready:", source);
         var result = Run(source, "private bool ready; private int count;");
         Assert.Empty(result.Diagnostics);
         AssertGeneratedCompilationSucceeds(result);
@@ -52,8 +53,9 @@ public sealed class GeneratorTests
     [Fact]
     public void RoomAspects_RejectDuplicateBlocksAndInvalidGuards()
     {
-        var invalid = AspectRoomFixture.Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
+        var invalid = AspectRoomFixture.Replace("\r\n", "\n").Replace("    whatToSayWhenEnteringRoom = \"North\"\nend",
             "    whatToSayWhenEnteringRoom = \"North\"\n    aspects when 42:\n    end\nend");
+        Assert.Contains("aspects when 42:", invalid);
         Assert.Contains(Run(invalid).Diagnostics, d => d.GetMessage().Contains("aspects when must be bool", StringComparison.Ordinal));
         var duplicate = invalid.Replace("    aspects when 42:\n    end", "    aspects:\n    end\n    aspects:\n    end");
         Assert.Contains(Run(duplicate).Diagnostics, d => d.GetMessage().Contains("Duplicate aspects block", StringComparison.Ordinal));
