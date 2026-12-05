@@ -7,6 +7,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum audit-ownership <file.seg> --runtime-root DIR --history FILE [--apply]");
     Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
+    Console.WriteLine("segusum migrate-objectives <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
@@ -80,6 +81,37 @@ if (string.Equals(args[0], "migrate-rooms", StringComparison.OrdinalIgnoreCase))
     if (!roomsResult.Succeeded) return 1;
     File.WriteAllText(roomsOutput, roomsResult.SegText);
     Console.WriteLine($"Migrated {roomsResult.Rooms.Count} room declarations. Review preview before replacing source.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-objectives", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
+    var source = Path.GetFullPath(args[1]);
+    string? worldId = null, objectivesOutput = null;
+    var className = "World";
+    for (var i = 2; i < args.Length; i++)
+    {
+        if (i + 1 == args.Length) { Console.Error.WriteLine("Missing option value: " + args[i]); return 2; }
+        var option = args[i]; var value = args[++i];
+        switch (option)
+        {
+            case "--world": worldId = value; break;
+            case "--class": className = value; break;
+            case "--output": objectivesOutput = Path.GetFullPath(value); break;
+            default: Console.Error.WriteLine("Unknown option: " + option); return 2;
+        }
+    }
+    if (string.IsNullOrWhiteSpace(worldId) || objectivesOutput == null || File.Exists(objectivesOutput) ||
+        string.Equals(source, objectivesOutput, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine("Specify --world and a new preview output path. The original C# is never overwritten.");
+        return 2;
+    }
+    var objectivesResult = ObjectiveDeclarationMigration.Migrate(source, File.ReadAllText(source), worldId, className);
+    foreach (var diagnostic in objectivesResult.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!objectivesResult.Succeeded) return 1;
+    File.WriteAllText(objectivesOutput, objectivesResult.SegText);
+    Console.WriteLine($"Migrated {objectivesResult.Objectives.Count} objective declarations. Review preview before replacing source.");
     return 0;
 }
 if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnoreCase))
