@@ -37,6 +37,7 @@ public sealed class SourceStringExtractor
         var files = relativeFiles?.ToArray() ?? DiscoverFiles(repositoryRoot, options);
         foreach (var relativePath in files)
         {
+            if (!relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
             var fullPath = Path.Combine(repositoryRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(fullPath)) continue;
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(fullPath), path: relativePath);
