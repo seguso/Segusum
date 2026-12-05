@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+using Segusum.Scripting.Core;
+
+namespace Segusum.Scripting.Tooling;
+
+public sealed record ObjectMigrationOutput(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
+    int ObjectCount, int CharacterCount, IReadOnlyList<MigrationDiagnostic> Diagnostics)
+{
+    public bool Succeeded => Diagnostics.Count == 0;
+}
+
+/// <summary>Selective, non-destructive migration of static object and character metadata.</summary>
+public static class ObjectDeclarationMigration
+{
+    private sealed record Property(string Name, string Kind, string Value, string Rendered);
+    private sealed record Event(int Position, string Text, int Delta);
+    private sealed record Entity(string Name, bool Character, IReadOnlyList<Property> Properties, string Text, TextSpan Removal);
+
+    public static ObjectMigrationOutput Migrate(string path, string source, string worldId, string className = "World")
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, path: path);
+        var root = tree.GetRoot();
+        ObjectMigrationOutput Fail(string reason, int offset = 0) => new(
+            new Dictionary<string, string>(), source, 0, 0,
+            new[] { new MigrationDiagnostic(MigrationUnitStatus.Unsupported, path,
+                tree.GetLineSpan(new TextSpan(offset, 0)).StartLinePosition.Line + 1, reason) });
+        var classes = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(x => x.Identifier.ValueText == className).ToArray();
+        if (classes.Length != 1 || root.ContainsDirectives ||
+            tree.GetDiagnostics().Any(x => x.Severity == DiagnosticSeverity.Error))
+            return Fail("Expected a parsable world class without preprocessor directives.");
+        var world = classes[0];
+        if (!world.Modifiers.Any(x => x.IsKind(SyntaxKind.PartialKeyword)))
+            return Fail("Expected a partial world class.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var entities = new List<Entity>();
+        foreach (var field in world.Members.OfType<FieldDeclarationSyntax>())
+        {
+            var type = field.Declaration.Type.ToString();
+            if (type is not ("LogicObj" or "Character")) continue;
+            if (field.AttributeLists.Count != 0 || field.Modifiers.Any(x => !x.IsKind(SyntaxKind.PrivateKeyword)) ||
+                field.Declaration.Variables.Count != 1)
+                return Fail("Unsupported object/character field declaration.", field.SpanStart);
+            var variable = field.Declaration.Variables[0];
+            var name = variable.Identifier.ValueText;
+            if (variable.Identifier.Text != name || !SyntaxFacts.IsValidIdentifier(name) || !names.Add(name))
+                return Fail("Invalid or duplicate entity field name.", variable.SpanStart);
+            if (variable.Initializer?.Value is not ObjectCreationExpressionSyntax creation ||
+                creation.Type.ToString() != type || creation.ArgumentList?.Arguments.Count > 0 ||
+                creation.Initializer is not { } initializer || !initializer.IsKind(SyntaxKind.ObjectInitializerExpression))
+                return Fail("Expected a parameterless object initializer.", variable.SpanStart);
+            var isCharacter = type == "Character";
+            var events = new List<Event> { new(field.SpanStart, (isCharacter ? "character " : "object ") + name + ":", 1) };
+            var properties = new List<Property>();
+            var propertyNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var expression in initializer.Expressions)
+            {
+                if (expression is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                    assignment.Left is not IdentifierNameSyntax left || !DslObjectSemantics.IsSupported(left.Identifier.ValueText) ||
+                    !propertyNames.Add(left.Identifier.ValueText))
+                    return Fail("Unknown, duplicate or unsupported object property.", expression.SpanStart);
+                var propertyName = left.Identifier.ValueText;
+                var rhs = assignment.Right;
+                var translated = false;
+                if (rhs is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 0 &&
+                    invocation.Expression is MemberAccessExpressionSyntax method && method.Name.Identifier.ValueText == "translatable")
+                {
+                    rhs = method.Expression;
+                    translated = true;
+                }
+                if (translated && !DslObjectSemantics.IsTranslatable(propertyName))
+                    return Fail("Unexpected translation marker on non-text property.", expression.SpanStart);
+                Property? property = null;
+                if (rhs is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) &&
+                    DslObjectSemantics.IsStringProperty(propertyName))
+                {
+                    var value = literal.Token.ValueText;
+                    if (propertyName == "loId" && (string.IsNullOrWhiteSpace(value) || !ids.Add(value)))
+                        return Fail("Invalid or duplicate loId.", expression.SpanStart);
+                    property = new(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
+                }
+                else if (!DslObjectSemantics.IsStringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
+                         (boolean.IsKind(SyntaxKind.TrueLiteralExpression) || boolean.IsKind(SyntaxKind.FalseLiteralExpression)))
+                    property = new(propertyName, "bool", boolean.Token.ValueText, boolean.Token.Text);
+                else if (!DslObjectSemantics.IsStringProperty(propertyName) &&
+                         TryInteger(rhs, out var number))
+                {
+                    var value = number.ToString(CultureInfo.InvariantCulture);
+                    property = new(propertyName, "number", value, value);
+                }
+                else if (!DslObjectSemantics.IsStringProperty(propertyName) && rhs is MemberAccessExpressionSyntax access &&
+                         access.Expression is IdentifierNameSyntax enumName && access.Name is IdentifierNameSyntax enumMember)
+                {
+                    var value = enumName.Identifier.ValueText + "." + enumMember.Identifier.ValueText;
+                    property = new(propertyName, "enum", value, value);
+                }
+                if (property == null) return Fail("Unsupported constant initializer for " + propertyName + ".", expression.SpanStart);
+                properties.Add(property);
+                events.Add(new(expression.SpanStart, property.Name + " = " + property.Rendered, 0));
+            }
+            if (!propertyNames.Contains("name") || !propertyNames.Contains("loId"))
+                return Fail("Object/character requires name and loId.", field.SpanStart);
+            events.Add(new(initializer.CloseBraceToken.SpanStart, "end", -1));
+            // Move the field's own trivia, including directly adjacent leading comments.
+            // Detached historical sections remain in the residual C# file.
+            var start = field.SpanStart;
+            var leading = field.GetLeadingTrivia();
+            var last = leading.Count - 1;
+            var newlineCount = 0;
+            for (var i = last; i >= 0; i--)
+            {
+                var trivia = leading[i];
+                if (trivia.IsKind(SyntaxKind.EndOfLineTrivia)) { if (++newlineCount > 1) break; }
+                else if (trivia.IsKind(SyntaxKind.WhitespaceTrivia)) { }
+                else if (IsComment(trivia)) { start = trivia.FullSpan.Start; newlineCount = 0; }
+                else break;
+            }
+            // Do not move indentation from a different field or from detached trivia.
+            var removal = TextSpan.FromBounds(start, field.FullSpan.End);
+            foreach (var trivia in field.DescendantTrivia(descendIntoTrivia: false).Where(t => removal.Contains(t.Span)))
+            {
+                if (IsComment(trivia)) events.Add(new(trivia.SpanStart, trivia.ToFullString(), 0));
+                else if (trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia))
+                    return Fail("Documentation comments require explicit migration support.", trivia.SpanStart);
+            }
+            var sb = new StringBuilder();
+            var indent = 0;
+            foreach (var item in events.OrderBy(x => x.Position))
+            {
+                if (item.Delta < 0) indent += item.Delta;
+                sb.Append(' ', indent * 4).AppendLine(item.Text);
+                if (item.Delta > 0) indent += item.Delta;
+            }
+            entities.Add(new(name, isCharacter, properties, sb.ToString(), removal));
+        }
+        if (entities.Count == 0) return Fail("No object/character declarations found.");
+        var remaining = new StringBuilder(source);
+        foreach (var entity in entities.OrderByDescending(x => x.Removal.Start))
+            remaining.Remove(entity.Removal.Start, entity.Removal.Length);
+        var residualTree = CSharpSyntaxTree.ParseText(remaining.ToString(), path: path);
+        if (residualTree.GetDiagnostics().Any(x => x.Severity == DiagnosticSeverity.Error))
+            return Fail("Residual C# failed to parse.");
+        var residualWorld = residualTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single(x => x.Identifier.ValueText == className);
+        var retainedMembers = world.Members.Where(m => m is not FieldDeclarationSyntax f ||
+            f.Declaration.Type.ToString() is not ("LogicObj" or "Character")).ToArray();
+        if (retainedMembers.Length != residualWorld.Members.Count ||
+            retainedMembers.Where((m, i) => !SyntaxFactory.AreEquivalent(m, residualWorld.Members[i])).Any())
+            return Fail("Residual C# member equivalence failed.");
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool AddFile(string name, Entity[] selected)
+        {
+            if (selected.Length == 0) return true;
+            var seg = "world " + worldId + "\n\n" + string.Join("\n", selected.Select(x => x.Text));
+            var parsed = DslParser.Parse(new DslSource(name, seg));
+            if (parsed.Diagnostics.Count != 0 || parsed.Document.Declarations.Count != selected.Length) return false;
+            for (var i = 0; i < selected.Length; i++)
+            {
+                var expected = selected[i];
+                if (parsed.Document.Declarations[i] is not ObjectDeclaration actual ||
+                    actual.Name != expected.Name || actual.IsCharacter != expected.Character ||
+                    actual.Properties.Count != expected.Properties.Count) return false;
+                for (var j = 0; j < actual.Properties.Count; j++)
+                {
+                    var property = actual.Properties[j];
+                    var before = expected.Properties[j];
+                    if (property.Name != before.Name || !SameValue(property.Value, before)) return false;
+                }
+            }
+            files.Add(name, seg);
+            return true;
+        }
+        var objects = entities.Where(x => !x.Character).ToArray();
+        var characters = entities.Where(x => x.Character).ToArray();
+        var size = Math.Max(1, (objects.Length + 2) / 3);
+        for (var i = 0; i < objects.Length; i += size)
+            if (!AddFile("Objects" + (i / size + 1) + ".seg", objects.Skip(i).Take(size).ToArray()))
+                return Fail("Object SEG round-trip failed.");
+        if (!AddFile("Characters.seg", characters)) return Fail("Character SEG round-trip failed.");
+        return new(files, remaining.ToString(), objects.Length, characters.Length, Array.Empty<MigrationDiagnostic>());
+    }
+
+    private static bool IsComment(SyntaxTrivia trivia) => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) ||
+        trivia.IsKind(SyntaxKind.MultiLineCommentTrivia);
+    private static bool TryInteger(ExpressionSyntax expression, out int value)
+    {
+        if (expression is LiteralExpressionSyntax literal && literal.Token.Value is int n) { value = n; return true; }
+        if (expression is PrefixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.UnaryMinusExpression) &&
+            unary.Operand is LiteralExpressionSyntax number && number.Token.Value is int positive && positive >= 0)
+        { value = -positive; return true; }
+        value = 0; return false;
+    }
+    private static bool SameValue(DslExpression expression, Property expected) => expected.Kind switch
+    {
+        "string" => DslRoomSemantics.TryGetString(expression, out var literal) && DslLiteralSemantics.Decode(literal) == expected.Value,
+        "bool" or "number" => expression is LiteralExpression l && l.Kind == expected.Kind && l.Value == expected.Value,
+        "enum" => expression is MemberAccessExpression { Receiver: IdentifierExpression receiver } access &&
+            receiver.Name + "." + access.MemberName == expected.Value,
+        _ => false
+    };
+}

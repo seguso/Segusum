@@ -29,6 +29,13 @@ public sealed record StateDeclaration(string Name,string Type,DslExpression? Ini
 {
     public SourceSpan NameSpan { get; init; } = Span;
 }
+public sealed record ObjectPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
+public sealed record ObjectDeclaration(string Name,bool IsCharacter,IReadOnlyList<ObjectPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+    public string Keyword => IsCharacter ? "character" : "object";
+    public string RuntimeType => IsCharacter ? "Character" : "LogicObj";
+}
 public sealed record ObjectivePropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record ObjectiveDeclaration(string Name,IReadOnlyList<ObjectivePropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {

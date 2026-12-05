@@ -520,6 +520,91 @@ public sealed class GeneratorTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public void ObjectDeclarations_GenerateAndBindMixedTypes()
+    {
+        const string source = """
+            world game
+            object sampleItem:
+                name = "Sample item"
+                loId = "legacy-item"
+                HotspotPriority = -1
+                IsPickableHint = true
+                CustomInvIcon = "img/sample.png"
+                genderNumber = GenderNumber.It
+            end
+            character sampleActor:
+                name = "Sample actor"
+                loId = "legacy-actor"
+                isMale = false
+                customNarSizeForDialog = NarSize.Medium
+            end
+            def sample ret LogicObj:
+                ret sampleActor
+            end
+            """;
+        var result = Run(source, "public LogicObj FromCSharp() => sampleItem;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var generated = Generated(result);
+        Assert.Contains("private LogicObj sampleItem", generated);
+        Assert.Contains("private Character sampleActor", generated);
+        Assert.Contains("HotspotPriority = -1", generated);
+        Assert.Contains("name = \"Sample item\".translatable()", generated);
+        Assert.DoesNotContain("loId = \"legacy-item\".translatable()", generated);
+        Assert.DoesNotContain("CustomInvIcon = \"img/sample.png\".translatable()", generated);
+        Assert.Contains(Run(source.Replace("legacy-actor", "legacy-item")).Diagnostics,
+            d => d.GetMessage().Contains("Duplicate entity loId"));
+        Assert.Contains(Run(source.Replace("HotspotPriority = -1", "HotspotPriority = true")).Diagnostics,
+            d => d.GetMessage().Contains("requires a constant"));
+        Assert.Contains(Run(source.Replace("genderNumber = GenderNumber.It", "genderNumber = GenderNumber.Invalid")).Diagnostics,
+            d => d.GetMessage().Contains("requires a constant"));
+        Assert.Contains(Run(source.Replace("IsPickableHint = true", "ManualCoords = 3")).Diagnostics,
+            d => d.GetMessage().Contains("Unknown or unsupported"));
+    }
+
+    [Fact]
+    public void ObjectDeclarations_SelectiveMigrationPreservesOtherFieldsAndComments()
+    {
+        const string input = """
+            partial class World
+            {
+                int untouched = 2; // residual
+                // belongs to item
+                LogicObj sampleItem = new LogicObj
+                {
+                    name = "A sample".translatable(),
+                    loId = "sample-id",
+                    HotspotPriority = -1, // priority
+                    genderNumber = GenderNumber.It,
+                    CustomInvIcon = @"img\sample.png"
+                };
+                Character sampleActor = new Character
+                {
+                    name = "Actor",
+                    loId = "actor-id",
+                    isMale = false
+                };
+                int other = 3;
+            }
+            """;
+        var migrated = ObjectDeclarationMigration.Migrate("sample.cs", input, "game");
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(1, migrated.ObjectCount);
+        Assert.Equal(1, migrated.CharacterCount);
+        Assert.Contains("int untouched = 2; // residual", migrated.RemainingCSharp);
+        Assert.Contains("int other = 3;", migrated.RemainingCSharp);
+        Assert.DoesNotContain("sampleItem =", migrated.RemainingCSharp);
+        Assert.Contains("// belongs to item", migrated.SegFiles["Objects1.seg"]);
+        Assert.Contains("// priority", migrated.SegFiles["Objects1.seg"]);
+        var again = ObjectDeclarationMigration.Migrate("sample.cs", input, "game");
+        Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
+        Assert.Equal(migrated.SegFiles["Objects1.seg"], again.SegFiles["Objects1.seg"]);
+        AssertGeneratedCompilationSucceeds(Run(migrated.SegFiles["Objects1.seg"]));
+        AssertGeneratedCompilationSucceeds(Run(migrated.SegFiles["Characters.seg"]));
+        Assert.False(ObjectDeclarationMigration.Migrate("sample.cs", input.Replace("actor-id", "sample-id"), "game").Succeeded);
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

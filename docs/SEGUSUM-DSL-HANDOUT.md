@@ -548,3 +548,22 @@ collisions and nonconstant values. Existing C# objective fields may coexist.
 uses the shared static entity migration with Roslyn, retains property order,
 field names, values and comments, and checks parser round-trip. Preview only.
 Apply in the private consumer after targeted tests and successful build.
+
+## Object and character declarations (14B)
+
+```seg
+object exampleItem:
+    name = "Example item"
+    loId = "stable-item"
+    IsPickableHint = true
+    genderNumber = GenderNumber.It
+    HotspotPriority = -1
+end
+character exampleActor:
+    name = "Example actor"
+    loId = "stable-actor"
+    isMale = false
+end
+```
+
+Both declare private instance fields, with unchanged engine defaults. Metadata values are compile-time strings, bools, integers or enum members. User-facing text is implicitly translatable; IDs and icon paths are not. `name` and `loId` are required; loId is unique across both kinds. The selective Roslyn command `migrate-objects INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` preserves non-object C# members and checks constant round-trips. No manual-coordinate support.

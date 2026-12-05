@@ -8,6 +8,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-objectives <file.cs> --world WORLD --output NEW.seg [--class NAME]");
+    Console.WriteLine("segusum migrate-objects <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
@@ -112,6 +113,40 @@ if (string.Equals(args[0], "migrate-objectives", StringComparison.OrdinalIgnoreC
     if (!objectivesResult.Succeeded) return 1;
     File.WriteAllText(objectivesOutput, objectivesResult.SegText);
     Console.WriteLine($"Migrated {objectivesResult.Objectives.Count} objective declarations. Review preview before replacing source.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
+    var inputPath = Path.GetFullPath(args[1]);
+    string? objectWorld = null, objectOutput = null, objectRemaining = null;
+    var objectClass = "World";
+    for (var i = 2; i < args.Length; i++)
+    {
+        if (i + 1 == args.Length) { Console.Error.WriteLine("Missing option value: " + args[i]); return 2; }
+        var option = args[i]; var value = args[++i];
+        switch (option)
+        {
+            case "--world": objectWorld = value; break;
+            case "--class": objectClass = value; break;
+            case "--output": objectOutput = Path.GetFullPath(value); break;
+            case "--remaining-csharp": objectRemaining = Path.GetFullPath(value); break;
+            default: Console.Error.WriteLine("Unknown option: " + option); return 2;
+        }
+    }
+    if (string.IsNullOrWhiteSpace(objectWorld) || objectOutput == null || objectRemaining == null ||
+        Directory.Exists(objectOutput) || File.Exists(objectOutput) || File.Exists(objectRemaining) ||
+        string.Equals(inputPath, objectRemaining, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine("Specify --world, a new output directory and a new remaining C# path."); return 2;
+    }
+    var objects = ObjectDeclarationMigration.Migrate(inputPath, File.ReadAllText(inputPath), objectWorld, objectClass);
+    foreach (var diagnostic in objects.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!objects.Succeeded) return 1;
+    Directory.CreateDirectory(objectOutput);
+    foreach (var file in objects.SegFiles) File.WriteAllText(Path.Combine(objectOutput, file.Key), file.Value);
+    File.WriteAllText(objectRemaining, objects.RemainingCSharp);
+    Console.WriteLine($"Migrated {objects.ObjectCount} objects and {objects.CharacterCount} characters.");
     return 0;
 }
 if (string.Equals(args[0], "migrate-room-aspects", StringComparison.OrdinalIgnoreCase))

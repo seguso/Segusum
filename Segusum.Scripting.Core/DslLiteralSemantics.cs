@@ -128,3 +128,22 @@ public static class DslObjectiveSemantics
     public static bool IsTranslatable(string name) => name is "nameReadable" or "CustomExplanationsIntro" or "CustomExplanationsFailureTemplate" or "ContainedSubject";
     public static bool IsSupported(string name) => name == "serId" || IsTranslatable(name);
 }
+
+/// <summary>Authored static object metadata. IDs and asset paths are not translation entries.</summary>
+public static class DslObjectSemantics
+{
+    public static bool IsRequired(string name) => name is "name" or "loId";
+    public static bool IsTranslatable(string name) => name is "name" or "shortNameWithDet" or "nameForDialog" or
+        "inTheHandOf" or "CustomExplanationsIntro" or "CustomExplanationsFailureTemplate" or "VerbWhenUseHere" or
+        "VerbWhenUseForOnHover" or "VerbWhenUseForInDialogIntro" or "VerbWhenUseWithAsFirstObjectOnHoverNotSelected" or
+        "VerbWhenUseWithAsFirstObjectSelectedWithPlaceHolder" or "VerbWhenUseWithAsFirstObjectSelectedWithPlaceHolderOnHoverSecond";
+    public static bool IsSupported(string name) => IsTranslatable(name) || name is
+        "loId" or "CustomInvIcon" or "isMale" or "genderNumber" or "customNarSizeForDialog" or "orderForTextMode" or
+        "onlyInGraphics" or "IsPickableHint" or "HoverActionWhenInInv" or "UseKindWhenInRoom" or "IsExit" or
+        "canBeUsedAsTargetInTextMode" or "HotspotPriority" or "IsConcept" or "IsConversationTopic" or
+        "TargetPossessiveAgreement" or "IsVerbThatRequiresExplanation";
+    public static bool IsStringProperty(string name) => IsTranslatable(name) || name is "loId" or "CustomInvIcon";
+    public static bool IsInteger(DslExpression expression) => expression is LiteralExpression { Kind: "number" } n &&
+        int.TryParse(n.Value, System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out _);
+}

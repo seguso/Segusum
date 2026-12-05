@@ -91,6 +91,8 @@ public static partial class DslParser
                 {
                     case "default-prepare-room": result.Add(new DefaultPrepareRoomDeclaration(ParseBody(true), span)); break;
                     case "prepare-dialog": result.Add(new PrepareDialogDeclaration(ParseBody(true), span)); break;
+                    case "object": result.Add(ParseObject(span, false)); break;
+                    case "character": result.Add(ParseObject(span, true)); break;
                     case "objective": result.Add(profile.Measure("ParseDeclaration.objective", () => ParseObjective(span))); break;
                     case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
@@ -119,6 +121,37 @@ public static partial class DslParser
             }
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
+        }
+        private ObjectDeclaration ParseObject(SourceSpan span, bool isCharacter)
+        {
+            var name = WordToken();
+            Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<ObjectPropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken(); Need("=");
+                DslExpression value;
+                if (Is("-"))
+                {
+                    var minus = Take();
+                    if (!Is(DslTokenKind.Number))
+                    {
+                        Error("Expected an integer after '-'.");
+                        value = new LiteralExpression("0", "number", minus.Span);
+                    }
+                    else
+                    {
+                        var number = Take();
+                        value = new LiteralExpression("-" + number.Text, "number",
+                            SpanAt(minus.Span.Start, number.Span.Start + number.Span.Length - minus.Span.Start));
+                    }
+                }
+                else value = RootExpression();
+                properties.Add(new ObjectPropertyDeclaration(property.Text, value, property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new ObjectDeclaration(name.Text, isCharacter, properties, span) { NameSpan = name.Span };
         }
         private ObjectiveDeclaration ParseObjective(SourceSpan span)
         {

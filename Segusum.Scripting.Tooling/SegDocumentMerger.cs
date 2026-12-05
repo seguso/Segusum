@@ -207,6 +207,7 @@ public static class SegDocumentMerger
                 key = function.Name + "(" + string.Join(",", function.Parameters.Select(x => x.Type)) + ")"; break;
             case RoomDeclaration room: key = "room:" + room.Name; break;
             case ObjectiveDeclaration goal: key = "objective:" + goal.Name; break;
+            case ObjectDeclaration entity: key = "object:" + entity.Name; break;
             case StateDeclaration state: key = "state:" + state.Name; break;
             case CycleDeclaration cycle: key = "cycle:" + cycle.Variable; break;
             case NextCycleDeclaration next: key = "next:" + Canonical(next.Cycle); break;

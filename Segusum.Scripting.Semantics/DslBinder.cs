@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,10 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case ObjectDeclaration entity:
+                    AddDslIdentity(entity.Name, entity.Keyword, entity.NameSpan);
+                    RecordDslReference(entity.Name, entity.NameSpan, entity.IsCharacter ? BoundSymbolKind.Character : BoundSymbolKind.Object, entity.Name, "definition");
+                    break;
                 case ObjectiveDeclaration goal:
                     AddDslIdentity(goal.Name, "objective", goal.NameSpan);
                     RecordDslReference(goal.Name, goal.NameSpan, BoundSymbolKind.Objective, goal.Name, "definition");
@@ -240,6 +244,7 @@ public sealed class DslBinder
         phase = Stopwatch.GetTimestamp();
         BindRoomDeclarations(declarations);
         BindObjectiveDeclarations(declarations);
+        BindObjectDeclarations(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -452,6 +457,114 @@ public sealed class DslBinder
             foreach (var required in new[] { "serId", "nameReadable" })
                 if (!properties.Contains(required))
                     Report("SEGDSL343", $"Missing required objective property '{required}'.", goal.NameSpan);
+        }
+    }
+
+    private void BindObjectDeclarations(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var entities = declarations.OfType<ObjectDeclaration>().ToArray();
+        if (entities.Length == 0) return;
+        var character = GetTypeByMetadataName("Seg.Character");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        // During incremental migration authored C# and SEG share a single loId domain.
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic &&
+                     f.Type is INamedTypeSymbol t && logicObj != null &&
+                     (SymbolEqualityComparer.Default.Equals(t, logicObj) || IsDerivedFrom(t, logicObj)) &&
+                     !SegusumGeneratedSource.IsGenerated(f)))
+        {
+            foreach (var syntax in field.DeclaringSyntaxReferences)
+            {
+                if (syntax.GetSyntax(bindCancellation) is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable ||
+                    variable.Initializer?.Value is not Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax creation ||
+                    creation.Initializer == null) continue;
+                foreach (var assignment in creation.Initializer.Expressions.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>())
+                {
+                    if (assignment.Left.ToString() != "loId") continue;
+                    var constant = compilation.GetSemanticModel(assignment.SyntaxTree).GetConstantValue(assignment.Right, bindCancellation);
+                    if (constant.HasValue && constant.Value is string id) ids.Add(id);
+                }
+            }
+        }
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var globalNames = model.DslDefinitions.Keys.Where(x => x.ScopeSpan == default)
+            .GroupBy(x => NormalizeKey(x.Name)).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var entity in entities)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            var type = entity.IsCharacter ? character : logicObj;
+            if (type == null)
+            {
+                Report("SEGDSL344", $"Missing runtime type '{entity.RuntimeType}'.", entity.NameSpan);
+                continue;
+            }
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(entity.Name) || entity.Name.Contains('-'))
+                Report("SEGDSL344", $"Invalid {entity.Keyword} field name '{entity.Name}'.", entity.NameSpan);
+            if (world.GetMembers(Name(entity.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL344", $"Entity '{entity.Name}' already has a C# declaration.", entity.NameSpan);
+            var key = NormalizeKey(entity.Name);
+            if (!seenNames.Add(key) || (globalNames.TryGetValue(key, out var count) && count > 1))
+                Report("SEGDSL344", $"Duplicate or normalized-colliding entity declaration '{entity.Name}'.", entity.NameSpan);
+            AddGlobal(entity.Name, type, entity.NameSpan, entity.IsCharacter ? BoundSymbolKind.Character : BoundSymbolKind.Object);
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in entity.Properties)
+            {
+                if (!properties.Add(property.Name))
+                    Report("SEGDSL344", $"Duplicate entity property '{property.Name}'.", property.Span);
+                if (!DslObjectSemantics.IsSupported(property.Name))
+                {
+                    Report("SEGDSL344", $"Unknown or unsupported entity property '{property.Name}'.", property.Span);
+                    continue;
+                }
+                var member = MembersOf(type, property.Name).FirstOrDefault(m => m.Name == property.Name && (m switch
+                {
+                    IFieldSymbol f => !f.IsStatic && !f.IsReadOnly && f.DeclaredAccessibility == Accessibility.Public,
+                    IPropertySymbol p => !p.IsStatic && p.SetMethod?.DeclaredAccessibility == Accessibility.Public,
+                    _ => false
+                }));
+                if (member == null)
+                {
+                    Report("SEGDSL344", $"Entity property '{property.Name}' is not a writable member of {entity.RuntimeType}.", property.Span);
+                    continue;
+                }
+                RecordReference(property.Name, property.Span,
+                    member is IFieldSymbol ? BoundSymbolKind.CSharpField : BoundSymbolKind.CSharpProperty, member, null, "name");
+                var expected = MemberType(member);
+                if (expected is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                    expected = nullable.TypeArguments[0];
+                var value = property.Value;
+                if (DslObjectSemantics.IsStringProperty(property.Name))
+                {
+                    if (expected?.SpecialType != SpecialType.System_String || !DslRoomSemantics.TryGetString(value, out var literal))
+                    {
+                        Report("SEGDSL344", $"Entity property '{property.Name}' requires a constant string.", value.Span);
+                        continue;
+                    }
+                    if (property.Name == "loId")
+                    {
+                        var id = DslLiteralSemantics.Decode(literal);
+                        if (string.IsNullOrWhiteSpace(id)) Report("SEGDSL344", "loId must be a non-empty string.", literal.Span);
+                        else if (!ids.Add(id)) Report("SEGDSL344", $"Duplicate entity loId '{id}'.", literal.Span);
+                    }
+                    continue;
+                }
+                if (expected?.SpecialType == SpecialType.System_Boolean && value is LiteralExpression { Kind: "bool" })
+                    continue;
+                if (expected?.SpecialType == SpecialType.System_Int32 && DslObjectSemantics.IsInteger(value))
+                    continue;
+                if (expected is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType &&
+                    value is MemberAccessExpression { Receiver: IdentifierExpression enumName } access &&
+                    enumName.Name == enumType.Name &&
+                    enumType.GetMembers(access.MemberName).OfType<IFieldSymbol>().FirstOrDefault(f => f.IsStatic && f.HasConstantValue) is { } enumField)
+                {
+                    RecordReference(access.MemberName, access.MemberSpan, BoundSymbolKind.CSharpField, enumField, null, "member-name");
+                    model.Values[access] = new BoundValue(enumType, enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + enumField.Name, enumField, BoundSymbolKind.CSharpField);
+                    continue;
+                }
+                Report("SEGDSL344", $"Entity property '{property.Name}' requires a constant of type '{expected?.ToDisplayString()}'.", value.Span);
+            }
+            foreach (var required in new[] { "name", "loId" })
+                if (!properties.Contains(required))
+                    Report("SEGDSL344", $"Missing required entity property '{required}'.", entity.NameSpan);
         }
     }
 

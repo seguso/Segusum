@@ -113,6 +113,23 @@ public sealed class SegusumGenerator : IIncrementalGenerator
             sb.AppendLine(" };");
             EmitDefaultLine(sb);
         }
+        foreach (var entity in declarations.OfType<ObjectDeclaration>())
+        {
+            EmitLine(sb, entity.Span);
+            sb.Append(" private ").Append(entity.RuntimeType).Append(' ').Append(Name(entity.Name))
+                .Append(" = new ").AppendLine(entity.RuntimeType);
+            sb.AppendLine(" {");
+            foreach (var property in entity.Properties)
+            {
+                EmitLine(sb, property.Span);
+                sb.Append("  ").Append(property.Name).Append(" = ").Append(Emit(property.Value, binder.Model));
+                if (DslObjectSemantics.IsTranslatable(property.Name)) sb.Append(".translatable()");
+                sb.AppendLine(",");
+                EmitDefaultLine(sb);
+            }
+            sb.AppendLine(" };");
+            EmitDefaultLine(sb);
+        }
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             EmitLine(sb, state.Span);

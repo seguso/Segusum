@@ -261,3 +261,7 @@ IDs. Parser, binder, generator, semantic tooling, translator extraction and
 shared static entity migration implemented with synthetic tests. Local
 migration/build pending. No runtime, serialization, or hint logic changes.
 Keep targeted verification under 120 seconds. Private game data stays private.
+
+## Tranche 14B — objects and characters
+
+Static `object` and `character` declarations use constant text, bool, int and enum metadata. Both share the stable loId domain. Selective migration via `migrate-objects` writes preview SEG files and residual C#; other declaration types remain authored in C#. Manual hotspot coordinates are retired from the runtime and client. Build/test validation must run locally before applying consumer migration.
