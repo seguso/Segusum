@@ -842,25 +842,33 @@ public sealed class GeneratorTests
     [Fact]
     public void TextEntityDeclarations_RejectInvalidIdsPropertiesAndCollisions()
     {
+        // Raw string literals preserve the checkout's physical line endings.
+        // Normalize before mutations that match a complete line.
+        var fixture = ExampleTextEntities.Replace("\r\n", "\n");
         foreach (var (source, message) in new[]
         {
-            (ExampleTextEntities.Replace("serId = \"reason-id \"", "serId = \"\""), "serId must be a non-empty"),
-            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "extra = \"x\""), "Unknown or unsupported text entity property"),
-            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "text = 42"), "requires a constant string"),
-            (ExampleTextEntities.Replace("    longIntro = \"Sample prompt\"\n", ""), "Missing required text entity property 'longIntro'"),
-            (ExampleTextEntities.Replace("text = \"Sample reason[[annotation]]\"", "text = \"a\"\n    text = \"b\""), "Duplicate text entity property"),
-            (ExampleTextEntities + "\nexplanation otherReason:\n    serId = \"reason-id \"\n    text = \"Another reason\"\nend\n", "Duplicate explanation serId"),
-            (ExampleTextEntities + "\ntext-input otherQuestion:\n    serId = \"question-id\"\n    shortTitle = \"Other\"\n    longIntro = \"Prompt\"\nend\n", "Duplicate text-input serId"),
-            (ExampleTextEntities.Replace("sampleContinuation", "sampleReason"), "Duplicate or normalized-colliding text entity")
+            (fixture.Replace("serId = \"reason-id \"", "serId = \"\""), "serId must be a non-empty"),
+            (fixture.Replace("text = \"Sample reason[[annotation]]\"", "extra = \"x\""), "Unknown or unsupported text entity property"),
+            (fixture.Replace("text = \"Sample reason[[annotation]]\"", "text = 42"), "requires a constant string"),
+            (fixture.Replace("    longIntro = \"Sample prompt\"\n", ""), "Missing required text entity property 'longIntro'"),
+            (fixture.Replace("text = \"Sample reason[[annotation]]\"", "text = \"a\"\n    text = \"b\""), "Duplicate text entity property"),
+            (fixture + "\nexplanation otherReason:\n    serId = \"reason-id \"\n    text = \"Another reason\"\nend\n", "Duplicate explanation serId"),
+            (fixture + "\ntext-input otherQuestion:\n    serId = \"question-id\"\n    shortTitle = \"Other\"\n    longIntro = \"Prompt\"\nend\n", "Duplicate text-input serId"),
+            (fixture.Replace("sampleContinuation", "sampleReason"), "Duplicate or normalized-colliding text entity")
         })
-            Assert.Contains(Run(source).Diagnostics, d => d.GetMessage().Contains(message, StringComparison.Ordinal));
+        {
+            Assert.NotEqual(fixture, source);
+            var diagnostics = Run(source).Diagnostics;
+            Assert.True(diagnostics.Any(d => d.GetMessage().Contains(message, StringComparison.Ordinal)),
+                $"Expected diagnostic: {message}. Actual: {string.Join(" | ", diagnostics.Select(d => d.GetMessage()))}");
+        }
         Assert.Contains(Run(ExampleTextEntities, "private Explanation other = new(\"reason-id \", \"other\");").Diagnostics,
             d => d.GetMessage().Contains("Duplicate explanation serId"));
         Assert.Contains(Run(ExampleTextEntities, "private TextInput other = new TextInput(longIntro: \"prompt\", serId: \"question-id\", shortTitle: \"title\");").Diagnostics,
             d => d.GetMessage().Contains("Duplicate text-input serId"));
         Assert.Contains(Run(ExampleTextEntities, "private Explanation sampleReason = new Explanation(\"other\", \"Other\");").Diagnostics,
             d => d.GetMessage().Contains("already has a C# declaration"));
-        var distinctWhitespace = Run(ExampleTextEntities + "\nexplanation otherReason:\n    serId = \"reason-id\"\n    text = \"Other\"\nend\n");
+        var distinctWhitespace = Run(fixture + "\nexplanation otherReason:\n    serId = \"reason-id\"\n    text = \"Other\"\nend\n");
         Assert.Empty(distinctWhitespace.Diagnostics);
         AssertGeneratedCompilationSucceeds(distinctWhitespace);
     }
