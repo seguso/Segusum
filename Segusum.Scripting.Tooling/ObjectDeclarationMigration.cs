@@ -23,6 +23,12 @@ public sealed record VisualMigrationOutput(IReadOnlyDictionary<string, string> S
     public bool Succeeded => Diagnostics.Count == 0;
 }
 
+public sealed record NamedCutsceneIdMigrationOutput(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
+    int Count, IReadOnlyList<MigrationDiagnostic> Diagnostics)
+{
+    public bool Succeeded => Diagnostics.Count == 0;
+}
+
 public sealed record TextEntityMigrationOutput(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
     int ExplanationCount, int TextInputCount, IReadOnlyList<MigrationDiagnostic> Diagnostics)
 {
@@ -32,7 +38,7 @@ public sealed record TextEntityMigrationOutput(IReadOnlyDictionary<string, strin
 /// <summary>Selective, non-destructive migration of static world entity metadata.</summary>
 public static class ObjectDeclarationMigration
 {
-    private enum Family { Objects, Visuals, TextEntities }
+    private enum Family { Objects, Visuals, TextEntities, NamedCutscenes }
     private sealed record Property(string Name, string Kind, string Value, string Rendered);
     private sealed record Event(int Position, string Text, int Delta);
     private sealed record Entity(string Name, string Type, IReadOnlyList<Property> Properties, string Text, TextSpan Removal);
@@ -57,22 +63,34 @@ public static class ObjectDeclarationMigration
         return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
     }
 
+    public static NamedCutsceneIdMigrationOutput MigrateNamedCutsceneIds(string path, string source, string worldId, string className = "World")
+    {
+        var result = MigrateCore(path, source, worldId, className, Family.NamedCutscenes);
+        return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.Diagnostics);
+    }
+
     private static SelectiveResult MigrateCore(string path, string source, string worldId, string className, Family family)
     {
         var visuals = family == Family.Visuals;
         var textEntities = family == Family.TextEntities;
+        var namedCutscenes = family == Family.NamedCutscenes;
         bool SelectedType(string type) => family switch
         {
             Family.Visuals => type is "Aspect" or "AlternatePosition",
             Family.TextEntities => type is "Explanation" or "ExplanationWithCont" or "TextInput",
+            Family.NamedCutscenes => type == "NamedCutSceneId",
             _ => type is "LogicObj" or "Character"
         };
-        bool Supported(string name) => visuals ? name == "serId" : DslObjectSemantics.IsSupported(name);
-        bool StringProperty(string name) => visuals ? name == "serId" : DslObjectSemantics.IsStringProperty(name);
-        bool Translatable(string name) => !visuals && DslObjectSemantics.IsTranslatable(name);
+        bool Supported(string name) => namedCutscenes ? name is "serId" or "titleUntranslated" :
+            visuals ? name == "serId" : DslObjectSemantics.IsSupported(name);
+        bool StringProperty(string name) => namedCutscenes ? Supported(name) :
+            visuals ? name == "serId" : DslObjectSemantics.IsStringProperty(name);
+        bool Translatable(string name) => namedCutscenes ? name == "titleUntranslated" :
+            !visuals && DslObjectSemantics.IsTranslatable(name);
         string Keyword(string type) => type switch
         {
             "Aspect" => "aspect", "AlternatePosition" => "alternate-position",
+            "NamedCutSceneId" => "named-cutscene-id",
             "Explanation" => "explanation", "ExplanationWithCont" => "explanation-with-cont", "TextInput" => "text-input",
             "Character" => "character", _ => "object"
         };
@@ -183,17 +201,20 @@ public static class ObjectDeclarationMigration
                         rhs = method.Expression;
                         translated = true;
                     }
-                    if (translated && !Translatable(propertyName))
+                    if ((translated && !Translatable(propertyName)) || (namedCutscenes && translated != Translatable(propertyName)))
                         return Fail("Unexpected translation marker on non-text property.", expression.SpanStart);
                     Property? property = null;
                     if (rhs is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) &&
                         StringProperty(propertyName))
                     {
                         var value = literal.Token.ValueText;
-                        var idProperty = visuals ? "serId" : "loId";
-                        if (propertyName == idProperty && (string.IsNullOrWhiteSpace(value) || !ids.Add((visuals ? type : "LogicObj", value))))
+                        var idProperty = visuals || namedCutscenes ? "serId" : "loId";
+                        if (propertyName == idProperty && (string.IsNullOrWhiteSpace(value) || !ids.Add((visuals || namedCutscenes ? type : "LogicObj", value))))
                             return Fail("Invalid or duplicate " + idProperty + ".", expression.SpanStart);
-                        property = new(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
+                        if (namedCutscenes && string.IsNullOrWhiteSpace(value))
+                            return Fail("Named cutscene metadata must not be empty.", expression.SpanStart);
+                        property = new(namedCutscenes && propertyName == "titleUntranslated" ? "title" : propertyName,
+                            "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
                     }
                     else if (!StringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
                              (boolean.IsKind(SyntaxKind.TrueLiteralExpression) || boolean.IsKind(SyntaxKind.FalseLiteralExpression)))
@@ -214,7 +235,9 @@ public static class ObjectDeclarationMigration
                     properties.Add(property);
                     events.Add(new(expression.SpanStart, property.Name + " = " + property.Rendered, 0));
                 }
-                if (visuals ? !propertyNames.Contains("serId") : !propertyNames.Contains("name") || !propertyNames.Contains("loId"))
+                if (namedCutscenes && (!propertyNames.Contains("serId") || !propertyNames.Contains("titleUntranslated")))
+                    return Fail("NamedCutSceneId requires serId and translated title.", field.SpanStart);
+                if (!namedCutscenes && (visuals ? !propertyNames.Contains("serId") : !propertyNames.Contains("name") || !propertyNames.Contains("loId")))
                     return Fail(visuals ? "Aspect/alternate-position requires serId." : "Object/character requires name and loId.", field.SpanStart);
                 events.Add(new(initializer.CloseBraceToken.SpanStart, "end", -1));
             }
@@ -295,7 +318,12 @@ public static class ObjectDeclarationMigration
                         actualType = actual.RuntimeType;
                         properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
                         break;
-                    case ObjectDeclaration actual when !visuals && !textEntities:
+                    case NamedCutsceneIdDeclaration actual when namedCutscenes:
+                        actualName = actual.Name;
+                        actualType = "NamedCutSceneId";
+                        properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
+                        break;
+                    case ObjectDeclaration actual when !visuals && !textEntities && !namedCutscenes:
                         actualName = actual.Name;
                         actualType = actual.RuntimeType;
                         properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
@@ -326,6 +354,11 @@ public static class ObjectDeclarationMigration
             if (!AddFile("Explanations.seg", explanations) || !AddFile("TextInputs.seg", textInputs))
                 return Fail("Text entity SEG round-trip failed.");
             return new(files, remaining.ToString(), explanations.Length, textInputs.Length, Array.Empty<MigrationDiagnostic>());
+        }
+        if (namedCutscenes)
+        {
+            if (!AddFile("NamedCutScenes.seg", entities.ToArray())) return Fail("Named cutscene ID SEG round-trip failed.");
+            return new(files, remaining.ToString(), entities.Count, 0, Array.Empty<MigrationDiagnostic>());
         }
         if (visuals)
         {

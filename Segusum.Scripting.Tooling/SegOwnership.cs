@@ -517,6 +517,7 @@ public static class SegOwnership
                 AddExpression(textEntity.Continuations, refs); AddExpression(textEntity.CorrectExplanation, refs);
                 foreach (var target in textEntity.ExcludedExplanations) AddExpression(target, refs);
                 break;
+            case NamedCutsceneIdDeclaration scene: scenes.Add(scene.Name); foreach (var p in scene.Properties) AddExpression(p.Value, refs); break;
             case VisualDeclaration visual: Add(refs, visual.Name); foreach (var p in visual.Properties) AddExpression(p.Value, refs); break;
             case ObjectDeclaration entity:
                 Add(refs, entity.Name); foreach (var p in entity.Properties) AddExpression(p.Value, refs);

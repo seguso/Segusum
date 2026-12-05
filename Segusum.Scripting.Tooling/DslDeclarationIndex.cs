@@ -138,6 +138,7 @@ public sealed class DslDeclarationIndex
                 yield return textEntity.Continuations; yield return textEntity.CorrectExplanation;
                 foreach (var target in textEntity.ExcludedExplanations) yield return target;
                 break;
+            case NamedCutsceneIdDeclaration scene: foreach (var p in scene.Properties) yield return p.Value; break;
             case VisualDeclaration visual: foreach (var p in visual.Properties) yield return p.Value; break;
             case ObjectDeclaration entity:
                 foreach (var p in entity.Properties) yield return p.Value;

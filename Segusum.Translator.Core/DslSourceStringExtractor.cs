@@ -17,6 +17,9 @@ public sealed class DslSourceStringExtractor
             var document = DslParser.Parse(new DslSource(relativePath, File.ReadAllText(path))).Document;
             foreach (var declaration in document.Declarations)
             {
+                if (declaration is NamedCutsceneIdDeclaration scene)
+                    foreach (var property in scene.Properties)
+                        if (property.Name == "title") Add(result, property.Value, relativePath, property.Value.Span.Line);
                 if (declaration is ExpGroupDeclaration { Intro: { } groupIntro })
                     Add(result, groupIntro, relativePath, groupIntro.Span.Line);
                 if (declaration is ObjectDeclaration entity)

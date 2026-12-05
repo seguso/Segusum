@@ -213,6 +213,7 @@ public static class SegDocumentMerger
             case ObjectiveDeclaration goal: key = "objective:" + goal.Name; break;
             case ObjectDeclaration entity: key = "object:" + entity.Name; break;
             case TextEntityDeclaration textEntity: key = textEntity.Keyword + ":" + textEntity.Name; break;
+            case NamedCutsceneIdDeclaration scene: key = "named-cutscene-id:" + scene.Name; break;
             case VisualDeclaration visual: key = visual.Keyword + ":" + visual.Name; break;
             case StateDeclaration state: key = "state:" + state.Name; break;
             case CycleDeclaration cycle: key = "cycle:" + cycle.Variable; break;

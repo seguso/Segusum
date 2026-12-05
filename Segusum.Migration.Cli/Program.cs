@@ -10,6 +10,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-objectives <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-objects <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
     Console.WriteLine("segusum migrate-visuals <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
+    Console.WriteLine("segusum migrate-named-cutscene-ids <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
     Console.WriteLine("segusum migrate-text-entities <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
@@ -123,7 +124,8 @@ if (string.Equals(args[0], "migrate-objectives", StringComparison.OrdinalIgnoreC
 }
 if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase) ||
     string.Equals(args[0], "migrate-visuals", StringComparison.OrdinalIgnoreCase) ||
-    string.Equals(args[0], "migrate-text-entities", StringComparison.OrdinalIgnoreCase))
+    string.Equals(args[0], "migrate-text-entities", StringComparison.OrdinalIgnoreCase) ||
+    string.Equals(args[0], "migrate-named-cutscene-ids", StringComparison.OrdinalIgnoreCase))
 {
     if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
     var inputPath = Path.GetFullPath(args[1]);
@@ -147,6 +149,17 @@ if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase
         string.Equals(inputPath, objectRemaining, StringComparison.OrdinalIgnoreCase))
     {
         Console.Error.WriteLine("Specify --world, a new output directory and a new remaining C# path."); return 2;
+    }
+    if (string.Equals(args[0], "migrate-named-cutscene-ids", StringComparison.OrdinalIgnoreCase))
+    {
+        var scenes = ObjectDeclarationMigration.MigrateNamedCutsceneIds(inputPath, File.ReadAllText(inputPath), objectWorld, objectClass);
+        foreach (var diagnostic in scenes.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+        if (!scenes.Succeeded) return 1;
+        Directory.CreateDirectory(objectOutput);
+        foreach (var file in scenes.SegFiles) File.WriteAllText(Path.Combine(objectOutput, file.Key), file.Value);
+        File.WriteAllText(objectRemaining, scenes.RemainingCSharp);
+        Console.WriteLine($"Migrated {scenes.Count} named cutscene IDs; AST round-trip OK. Preview only.");
+        return 0;
     }
     if (string.Equals(args[0], "migrate-text-entities", StringComparison.OrdinalIgnoreCase))
     {
