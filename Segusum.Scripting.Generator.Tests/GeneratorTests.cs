@@ -1671,7 +1671,7 @@ public NamedCutSceneId ncsClockInspection = null!;
     {
         var result = RunWithWorldFiles("[SegusumWorld(\"game\")] public abstract partial class World : WorldBase { protected World() : base(\"en\") { } protected override void configureActionHandlers() { } }", ("Gameplay/CycleFixture.seg", "world game\ndef ok ret bool:\n ret true\nend"), ("Gameplay/OtherFixture.seg", "world game\nstate broken: int = 1"));
         AssertGeneratedCompilationSucceeds(result);
-        var error = CompileGeneratedMutation(result, "private int broken = 1;", "private MissingType broken = 1;");
+        var error = CompileGeneratedMutation(result, "private int broken = 1;", "private MissingType broken = 1;", "Gameplay/OtherFixture.seg");
         Assert.Equal("CS0246", error.Id);
         AssertMappedTo(error, "Gameplay/OtherFixture.seg", 2);
     }
@@ -1940,7 +1940,7 @@ public NamedCutSceneId ncsClockInspection = null!;
         var errors = result.Compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(x => x.ToString())) + Environment.NewLine + Generated(result));
     }
-    private static Diagnostic CompileGeneratedMutation(RunResult result, string original, string replacement)
+    private static Diagnostic CompileGeneratedMutation(RunResult result, string original, string replacement, string mappedPath = "test.seg")
     {
         var tree = result.Compilation.SyntaxTrees.Single(x => x.GetText().ToString().Contains(SegusumGeneratedSource.Marker, StringComparison.Ordinal));
         var generated = tree.GetText().ToString().Replace(original, replacement, StringComparison.Ordinal);
@@ -1948,7 +1948,7 @@ public NamedCutSceneId ncsClockInspection = null!;
         var compilation = result.Compilation.RemoveSyntaxTrees(tree).AddSyntaxTrees(CSharpSyntaxTree.ParseText(generated, path: "generated.g.cs"));
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.NotEmpty(errors);
-        var mapped = errors.Where(d => d.Location.GetMappedLineSpan().Path.EndsWith("test.seg", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var mapped = errors.Where(d => d.Location.GetMappedLineSpan().Path.Equals(mappedPath, StringComparison.OrdinalIgnoreCase)).ToArray();
         Assert.True(mapped.Length == 1, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
         return mapped[0];
     }
