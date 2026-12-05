@@ -17,6 +17,11 @@ public sealed class DslSourceStringExtractor
             var document = DslParser.Parse(new DslSource(relativePath, File.ReadAllText(path))).Document;
             foreach (var declaration in document.Declarations)
             {
+                if (declaration is RoomDeclaration room)
+                    foreach (var property in room.Properties)
+                        if (DslRoomSemantics.IsSupported(property.Name) && property.Name != "roomId" &&
+                            DslRoomSemantics.TryGetString(property.Value, out var literal, out var marked) && marked)
+                            Add(result, literal, relativePath, literal.Span.Line);
                 if (declaration is FunctionDeclaration function) Walk(function.Body, result, relativePath);
                 if (declaration is HandlerDeclaration handler)
                 {
