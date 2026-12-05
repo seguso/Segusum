@@ -121,6 +121,7 @@ public sealed class DslDeclarationIndex
     {
         switch (node)
         {
+            case RoomDeclaration r: foreach (var p in r.Properties) yield return p.Value; break;
             case StateDeclaration s: yield return s.Initializer; break;
             case FunctionDeclaration f: foreach (var x in f.Body) yield return x; break;
             case HandlerDeclaration h:
