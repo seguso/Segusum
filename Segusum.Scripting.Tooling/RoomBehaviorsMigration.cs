@@ -43,13 +43,15 @@ public static partial class CSharpToSegTranspiler
                 rooms.Select(r => r.Name).Distinct(StringComparer.Ordinal).Count() != rooms.Length)
                 return Fail("Expected unique room declarations without the new behavior blocks.");
             var roomNames = rooms.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
-            var handlers = parsedHandlers.Document.Declarations.OfType<HandlerDeclaration>().ToArray();
+            var allHandlers = parsedHandlers.Document.Declarations.OfType<HandlerDeclaration>().ToArray();
+            var handlers = allHandlers.Where(h => h.Kind == "room-changed").ToArray();
+            var otherHandlers = allHandlers.Where(h => h.Kind != "room-changed").ToArray();
             var helpers = parsedHandlers.Document.Declarations.OfType<FunctionDeclaration>().ToArray();
             if (handlers.Any(h => h.Kind != "room-changed" || !roomNames.Contains(h.First)) ||
                 handlers.Select(h => h.First).Distinct(StringComparer.Ordinal).Count() != handlers.Length ||
-                parsedHandlers.Document.Declarations.Count != handlers.Length + helpers.Length)
+                parsedHandlers.Document.Declarations.Count != allHandlers.Length + helpers.Length)
                 return Fail("Expected unique room-changed handlers targeting declared rooms, plus helper functions.");
-            if (!parsedHandlers.Document.Declarations.Take(handlers.Length).SequenceEqual(handlers) ||
+            if (!parsedHandlers.Document.Declarations.Take(allHandlers.Length).SequenceEqual(allHandlers) ||
                 !parsedRooms.Document.Declarations.Take(rooms.Length).SequenceEqual(rooms))
                 return Fail("Expected room/handler declarations before the trailing world declarations/helpers.");
 
@@ -76,13 +78,20 @@ public static partial class CSharpToSegTranspiler
                 .Select(t => t.Span).ToArray();
             var handlerBlocks = new Dictionary<string, string>(StringComparer.Ordinal);
             var handlerCursor = HeaderEnd(handlersSource);
-            foreach (var handler in handlers)
+            var globalHandlerSegments = new List<string>();
+            foreach (var handler in allHandlers)
             {
                 var start = LineStart(handlersSource.Text, handler.Span.Start);
                 var headerEnd = AfterLine(handlersSource.Text, handler.Span.Start);
                 var end = AfterLine(handlersSource.Text, handler.EndSpan.Start);
                 if (start < handlerCursor || handler.EndSpan.Start < headerEnd)
                     return Fail("Room-changed header/end must be on separate lines.");
+                if (handler.Kind != "room-changed")
+                {
+                    globalHandlerSegments.Add(handlersSource.Text.Substring(handlerCursor, end - handlerCursor));
+                    handlerCursor = end;
+                    continue;
+                }
                 var header = handlersSource.Text.Substring(start, headerEnd - start);
                 var expected = "room-changed " + handler.First + ":";
                 if (!header.TrimStart().StartsWith(expected, StringComparison.Ordinal))
@@ -153,7 +162,7 @@ public static partial class CSharpToSegTranspiler
             var helperGroups = Partition(helperSegments);
             var outputs = Enumerable.Range(0, 3).Select(i =>
                 "world " + parsedRooms.Document.WorldId + "\n\n" + string.Join("\n", roomGroups[i]) +
-                (i == 2 ? "\n" + worldTail : "") + "\n\n" + string.Join("\n", helperGroups[i]) + "\n").ToArray();
+                (i == 2 ? "\n" + worldTail + "\n" + string.Join("\n", globalHandlerSegments) : "") + "\n\n" + string.Join("\n", helperGroups[i]) + "\n").ToArray();
 
             var roundTrips = outputs.Select((s, i) => DslParser.Parse(new DslSource("Rooms" + (i + 1) + ".seg", s))).ToArray();
             if (roundTrips.Any(p => p.Diagnostics.Count != 0))
@@ -188,7 +197,9 @@ public static partial class CSharpToSegTranspiler
             }
             if (!declarations.OfType<FunctionDeclaration>().Select(Canon).SequenceEqual(helpers.Select(Canon), StringComparer.Ordinal))
                 return Fail("Helper declarations changed.");
-            if (!declarations.Where(d => d is not RoomDeclaration && d is not FunctionDeclaration).Select(Canon)
+            if (!declarations.OfType<HandlerDeclaration>().Select(Canon).SequenceEqual(otherHandlers.Select(Canon), StringComparer.Ordinal))
+                return Fail("Non-room handlers changed.");
+            if (!declarations.Where(d => d is not RoomDeclaration && d is not FunctionDeclaration && d is not HandlerDeclaration).Select(Canon)
                 .SequenceEqual(parsedRooms.Document.Declarations.Where(d => d is not RoomDeclaration).Select(Canon), StringComparer.Ordinal))
                 return Fail("Existing world declarations changed.");
             return new(outputs, names.Residual, cycles.Residual, rooms.Length, names.Blocks.Count, cycles.Blocks.Count,

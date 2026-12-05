@@ -226,6 +226,10 @@ public sealed class GeneratorTests
             room-changed northRoom:
                 nar: Welcome.
             end
+            // unrelated handler rationale
+            pickup thing:
+                nar: Picked up.
+            end
             // helper rationale
             def makeCycle fresh: bool ret Cycle:
                 var cyc = new-cycle
@@ -278,7 +282,9 @@ public sealed class GeneratorTests
         Assert.Contains("// helper rationale", combined);
         Assert.Contains("// name rationale", combined);
         Assert.Contains("ret (makeCycle fresh=false)", combined);
-        AssertGeneratedCompilationSucceeds(Run(combined));
+        Assert.Contains("// unrelated handler rationale", combined);
+        Assert.Contains("pickup thing:", combined);
+        AssertGeneratedCompilationSucceeds(Run(combined, "private LogicObj thing = null!;"));
         Assert.Equal(migrated.SegFiles, CSharpToSegTranspiler.MigrateRoomBehaviors(rooms, handlers, names, cycles).SegFiles);
     }
 
