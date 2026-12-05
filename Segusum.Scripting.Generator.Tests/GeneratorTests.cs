@@ -104,7 +104,9 @@ public sealed class GeneratorTests
         var text = "world game\n" + ExampleRoom + "def sample ret Room:\n    ret sampleRoom\nend\n";
         var result = Run(text, "public Room FromCSharp() => sampleRoom;");
         AssertGeneratedCompilationSucceeds(result);
-        var workspace = new DslSemanticWorkspace(result.Compilation, result.Compilation.GetTypeByMetadataName("Demo.World")!,
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
             new[] { new DslSource("test.seg", text) });
         var definition = workspace.GetDefinition("test.seg", 2, 8);
         Assert.NotNull(definition);
