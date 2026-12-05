@@ -29,6 +29,11 @@ public sealed record StateDeclaration(string Name,string Type,DslExpression? Ini
 {
     public SourceSpan NameSpan { get; init; } = Span;
 }
+public sealed record RoomPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
+public sealed record RoomDeclaration(string Name,IReadOnlyList<RoomPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+}
 public sealed record FunctionDeclaration(string Name,IReadOnlyList<(string Name,string Type)> Parameters,string? ReturnType,IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
