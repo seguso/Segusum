@@ -289,6 +289,46 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public void InvariantConditions_ResolveVirtualOverridesWithoutLosingInheritedOverloads()
+    {
+        const string world = """
+            public abstract class Parent : WorldBase
+            {
+                protected Parent() : base("en") {}
+                protected virtual void repair() {}
+                protected void repair(int value) {}
+                public virtual bool check() => false;
+                public bool check(int value) => true;
+            }
+            [SegusumWorld("game")]
+            public abstract partial class World : Parent
+            {
+                protected World() : base() {}
+                protected override void repair() {}
+                public override bool check() => true;
+                private World self => this;
+                protected override void configureActionHandlers() {}
+            }
+            """;
+        const string input = """
+            world game
+            invariant-conditions:
+                repair ()
+                repair 1
+                if (self.check):
+                    repair ()
+                end
+                if (self.check 1):
+                    repair ()
+                end
+            end
+            """;
+        var result = RunWithWorld(input, world);
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+    }
+
+    [Fact]
     public void InvariantConditions_GenerateExistingOverrideAndRejectCollisions()
     {
         const string input = """

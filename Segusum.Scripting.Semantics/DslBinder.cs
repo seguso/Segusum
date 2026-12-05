@@ -1279,7 +1279,7 @@ public sealed class DslBinder
                     foreach (var member in profile.MeasureEnumerable("Roslyn.GetMembers", string.IsNullOrEmpty(name) ? t.GetMembers() : t.GetMembers(name)))
                         if (Accessible(member))
                             members.Add(member);
-                return members.ToArray();
+                return CollapseOverriddenMethods(members).ToArray();
             }
             var resolved = sharedWorldResolution?.Members(name, Resolve) ?? Resolve();
             worldMembersByName[name] = resolved;
@@ -1328,12 +1328,35 @@ public sealed class DslBinder
             return profile.MeasureEnumerable("MembersOf", cached);
         }
         profile.Count("MembersOf cache miss");
-        IReadOnlyList<ISymbol> Resolve() => MembersOfCore(type, name).ToArray();
+        IReadOnlyList<ISymbol> Resolve() => CollapseOverriddenMethods(MembersOfCore(type, name)).ToArray();
         var members = semanticIndexes?.ReceiverMembers(type, key, Resolve) ?? Resolve();
         if (!membersByReceiverType.TryGetValue(type, out byName)) membersByReceiverType[type] = byName = new Dictionary<string, IReadOnlyList<ISymbol>>(StringComparer.Ordinal);
         byName[key] = members;
         return profile.MeasureEnumerable("MembersOf", members);
     }
+    // The hierarchy is enumerated from the receiver's most derived type to
+    // its ancestors. Overrides occupy the same virtual slot, not separate
+    // overloads. Use Roslyn's actual override chain, never just the name or
+    // argument count, so inherited overloads remain available.
+    private static IEnumerable<ISymbol> CollapseOverriddenMethods(IEnumerable<ISymbol> members)
+    {
+        var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var member in members)
+        {
+            if (member is IMethodSymbol method)
+            {
+                if (overridden.Contains(method) || overridden.Contains(method.OriginalDefinition))
+                    continue;
+                for (var ancestor = method.OverriddenMethod; ancestor != null; ancestor = ancestor.OverriddenMethod)
+                {
+                    overridden.Add(ancestor);
+                    overridden.Add(ancestor.OriginalDefinition);
+                }
+            }
+            yield return member;
+        }
+    }
+
     private IEnumerable<ISymbol> MembersOfCore(ITypeSymbol type, string? name = null)
     {
         if (type is IArrayTypeSymbol)
