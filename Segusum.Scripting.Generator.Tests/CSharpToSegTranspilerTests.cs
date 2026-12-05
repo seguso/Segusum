@@ -339,7 +339,7 @@ public sealed class CSharpToSegTranspilerTests
     [Fact]
     public void LongConditionsAreFormattedStructurallyWithParenthesesPreserved()
     {
-        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, e => { if (a && (b || c) && d && e) { foo(); } }); } }");
+        var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addRoomChangedHandler(roomA, input => { if (a && (b || c) && d && e) { foo(); } }); } }");
         var normalized = result.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("if (a\n        and (b or c)\n        and d\n        and e):", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Diagnostics, x => x.Reason.Contains("generated SEG is not parsable", StringComparison.Ordinal));
@@ -593,7 +593,7 @@ public sealed class CSharpToSegTranspilerTests
             var result = CSharpToSegTranspiler.Transpile(Path.Combine(directory, "handlers.cs"),
                 "class W { void M() { addHandlerUseHere(a, handler: i => { using (namedCutScene(ncs, roomA)) { dial(partner, \"A\"); } }); } }",
                 true, null, "game", directory);
-            Assert.Contains(result.Diagnostics, x => x.Reason.Contains("title cannot be resolved", StringComparison.Ordinal));
+            Assert.Contains(result.Diagnostics, x => x.Status == MigrationUnitStatus.Unsupported && x.Reason.Contains("has no resolvable title", StringComparison.Ordinal));
             Assert.Contains("C2SEG-MANUAL", result.Text, StringComparison.Ordinal);
         }
         finally { Directory.Delete(directory, true); }
@@ -819,7 +819,7 @@ public sealed class CSharpToSegTranspilerTests
         const string source = "class W { void M() { addHandlerUseHere(a, handler: i => { Helper(1); }); } // design note\n private bool Helper(int x) { // TODO\n return x > 0; // trailing\n } }";
         var result = CSharpToSegTranspiler.Transpile("x.cs", source);
         Assert.Contains(result.Units, x => x.Id == "Helper");
-        Assert.Contains("def Helper x: int:", result.Text, StringComparison.Ordinal);
+        Assert.Contains("def Helper x: int ret bool:", result.Text, StringComparison.Ordinal);
         Assert.True(result.Text.Contains("design note", StringComparison.Ordinal), result.Text);
         Assert.Contains("TODO", result.Text, StringComparison.Ordinal);
         Assert.Contains("trailing", result.Text, StringComparison.Ordinal);
@@ -1297,7 +1297,16 @@ public sealed class CSharpToSegTranspilerTests
 
         Assert.Contains("[from things o where (player.hasObject o) select o].Count", result.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("=>", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain(result.Units, x => x.Status == MigrationUnitStatus.Unsupported);
+        Assert.True(result.IsFullyTranslated, string.Join("; ", result.Units.SelectMany(x => x.Diagnostics).Select(x => x.Reason)));
+    }
+
+    [Fact]
+    public void CollectionBuilderPreservesNestedArgumentsAndOrder()
+    {
+        const string source = "class W { private void Build() { var items = first.and(Pick(1, 2)).and(last); } }";
+        var result = CSharpToSegTranspiler.Transpile("collections.cs", source);
+        Assert.Contains("[first, (Pick 1 2), last]", result.Text, StringComparison.Ordinal);
+        Assert.True(result.IsFullyTranslated, string.Join("; ", result.Units.SelectMany(x => x.Diagnostics).Select(x => x.Reason)));
     }
 
     [Fact]

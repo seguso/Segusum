@@ -1058,7 +1058,12 @@ public static class MigrationVerifier
         {
             var syntax = Microsoft.CodeAnalysis.CSharp.SyntaxFactory.ParseExpression(expression);
             if (!syntax.ContainsDiagnostics)
+            {
+                // Parentheses around the entire expression do not change its
+                // value. SEG requires them around compound return operands.
+                while (syntax is ParenthesizedExpressionSyntax grouped) syntax = grouped.Expression;
                 expression = CanonicalCSharpSyntax(syntax);
+            }
         }
         catch
         {
@@ -1084,6 +1089,9 @@ public static class MigrationVerifier
         ImplicitArrayCreationExpressionSyntax array => "[" + string.Join(",", array.Initializer.Expressions.Select(CanonicalCSharpSyntax)) + "]",
         ArrayCreationExpressionSyntax array when array.Initializer is not null => "[" + string.Join(",", array.Initializer.Expressions.Select(CanonicalCSharpSyntax)) + "]",
         InvocationExpressionSyntax call when call.Expression is MemberAccessExpressionSyntax member
+            && member.Name.Identifier.ValueText == "and" && call.ArgumentList.Arguments.Count == 1
+            => "[" + string.Join(",", CollectionBuilderItems(call).Select(CanonicalCSharpSyntax)) + "]",
+        InvocationExpressionSyntax call when call.Expression is MemberAccessExpressionSyntax member
             && member.Name.Identifier.ValueText == "Where"
             && call.ArgumentList.Arguments.Count == 1
             && call.ArgumentList.Arguments[0].Expression is SimpleLambdaExpressionSyntax lambda
@@ -1103,6 +1111,20 @@ public static class MigrationVerifier
         MemberAccessExpressionSyntax member => CanonicalCSharpSyntax(member.Expression) + "." + member.Name.Identifier.ValueText,
         _ => expression.WithoutTrivia().ToFullString()
     };
+
+    // Match the existing ordered collection-builder lowering, preserving
+    // individual syntax nodes rather than splitting rendered argument text.
+    private static IEnumerable<ExpressionSyntax> CollectionBuilderItems(ExpressionSyntax expression)
+    {
+        if (expression is InvocationExpressionSyntax call &&
+            call.Expression is MemberAccessExpressionSyntax member &&
+            member.Name.Identifier.ValueText == "and" && call.ArgumentList.Arguments.Count == 1)
+        {
+            foreach (var item in CollectionBuilderItems(member.Expression)) yield return item;
+            yield return call.ArgumentList.Arguments[0].Expression;
+        }
+        else yield return expression;
+    }
 
     private static string RemoveRedundantSimpleParentheses(string expression)
     {
@@ -1265,7 +1287,13 @@ public static class MigrationVerifier
         return builder.ToString();
     }
 
-    private static string? CanonicalDslExpression(DslExpression? expression) => CanonicalCSharpExpression(ExpressionText(expression)) ?? null;
+    private static string? CanonicalDslExpression(DslExpression? expression)
+    {
+        // Only remove the outer argument delimiter; nested grouping still
+        // participates in the equivalence fingerprint.
+        while (expression is ParenthesizedExpression grouped) expression = grouped.Expression;
+        return CanonicalCSharpExpression(ExpressionText(expression));
+    }
     private static string LiteralDslText(DslExpression expression) => StringValue(expression) ?? CanonicalDslExpression(expression) ?? "";
 
     private static string CanonicalDslCall(CallExpression call)

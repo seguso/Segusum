@@ -1863,24 +1863,23 @@ public static class CSharpToSegTranspiler
             || invocation.ArgumentList.Arguments.Count != 1)
             return false;
 
-        var receiver = member.Expression;
-        var items = new List<string>();
-        if (receiver is InvocationExpressionSyntax nested && TryEmitCollectionBuilder(nested, out var nestedCollection))
-        {
-            var inner = nestedCollection.Trim();
-            if (inner.Length >= 2 && inner[0] == '[' && inner[^1] == ']')
-                items.AddRange(inner[1..^1].Split(", ", StringSplitOptions.RemoveEmptyEntries));
-            else
-                items.Add(inner);
-        }
-        else
-        {
-            items.Add(Nested(receiver));
-        }
-
-        items.Add(Nested(invocation.ArgumentList.Arguments[0].Expression));
-        result = "[" + string.Join(", ", items) + "]";
+        var items = new List<ExpressionSyntax>();
+        CollectCollectionBuilderItems(member.Expression, items);
+        items.Add(invocation.ArgumentList.Arguments[0].Expression);
+        result = "[" + string.Join(", ", items.Select(Nested)) + "]";
         return true;
+    }
+
+    private static void CollectCollectionBuilderItems(ExpressionSyntax expression, List<ExpressionSyntax> items)
+    {
+        if (expression is InvocationExpressionSyntax call &&
+            call.Expression is MemberAccessExpressionSyntax member &&
+            member.Name.Identifier.ValueText == "and" && call.ArgumentList.Arguments.Count == 1)
+        {
+            CollectCollectionBuilderItems(member.Expression, items);
+            items.Add(call.ArgumentList.Arguments[0].Expression);
+        }
+        else items.Add(expression);
     }
 
     private static void AppendFormattedExpression(StringBuilder sb, string prefix, ExpressionSyntax expression, int level, bool appendNewline = true)

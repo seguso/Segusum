@@ -1658,14 +1658,22 @@ public NamedCutSceneId ncsClockInspection = null!;
     }
 
     [Fact]
-    public void DownstreamGeneratedErrorMapsToTheCorrectFileInMergedWorld()
+    public void BinderErrorMapsToTheCorrectFileInMergedWorld()
     {
         var result = RunWithWorldFiles("[SegusumWorld(\"game\")] public abstract partial class World : WorldBase { protected World() : base(\"en\") { } protected override void configureActionHandlers() { } }", ("Gameplay/CycleFixture.seg", "world game\ndef ok ret bool:\n ret true\nend"), ("Gameplay/OtherFixture.seg", "world game\nstate broken: MissingType = 1"));
-        var errors = result.Compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error && d.Id == "CS0246").ToArray();
-        var error = Assert.Single(errors);
-        var span = error.Location.GetMappedLineSpan();
-        Assert.True(span.Path.EndsWith("Gameplay\\Villain.seg", StringComparison.OrdinalIgnoreCase) || span.Path.EndsWith("Gameplay/OtherFixture.seg", StringComparison.OrdinalIgnoreCase), $"Unexpected mapped path: {span.Path}\n{string.Join("\n", result.Compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))}");
-        Assert.Equal(1, span.StartLinePosition.Line);
+        var error = Assert.Single(result.Diagnostics.Where(d => d.Id == "SEGDSL200" && d.GetMessage().Contains("Unknown or invalid state type", StringComparison.Ordinal)));
+        AssertMappedTo(error, "Gameplay/OtherFixture.seg", 2);
+        Assert.Empty(result.GeneratedSources);
+    }
+
+    [Fact]
+    public void DownstreamGeneratedErrorMapsToTheCorrectFileInMergedWorld()
+    {
+        var result = RunWithWorldFiles("[SegusumWorld(\"game\")] public abstract partial class World : WorldBase { protected World() : base(\"en\") { } protected override void configureActionHandlers() { } }", ("Gameplay/CycleFixture.seg", "world game\ndef ok ret bool:\n ret true\nend"), ("Gameplay/OtherFixture.seg", "world game\nstate broken: int = 1"));
+        AssertGeneratedCompilationSucceeds(result);
+        var error = CompileGeneratedMutation(result, "private int broken = 1;", "private MissingType broken = 1;");
+        Assert.Equal("CS0246", error.Id);
+        AssertMappedTo(error, "Gameplay/OtherFixture.seg", 2);
     }
 
     private static RunResult Run(string dsl, string additionalMembers = "")
