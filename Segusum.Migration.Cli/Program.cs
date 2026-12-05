@@ -9,6 +9,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
+    Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
     Console.WriteLine("segusum extract-new-seg-declarations <generated.seg> --runtime-root DIR --output FILE [--exclude FILE]...");
@@ -116,6 +117,21 @@ if (string.Equals(args[0], "migrate-room-behaviors", StringComparison.OrdinalIgn
     File.WriteAllText(Path.Combine(directory, "names.cs"), migration.RemainingNamesCSharp);
     File.WriteAllText(Path.Combine(directory, "cycles.cs"), migration.RemainingCyclesCSharp);
     Console.WriteLine($"Rooms={migration.Rooms}; dynamic-name={migration.Names}; room-cycle={migration.Cycles}; room-changed={migration.Handlers}; helpers={migration.Helpers}; AST round-trip OK. Preview only.");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-invariants", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length != 6 || args[2] != "--world" || args[4] != "--output")
+    { Console.Error.WriteLine("Usage: migrate-invariants <file.cs> --world WORLD --output NEW.seg"); return 2; }
+    var source = Path.GetFullPath(args[1]);
+    var output = Path.GetFullPath(args[5]);
+    if (File.Exists(output) || string.Equals(source, output, StringComparison.OrdinalIgnoreCase))
+    { Console.Error.WriteLine("Specify a new output file."); return 2; }
+    var migration = CSharpToSegTranspiler.MigrateInvariantConditions(source, File.ReadAllText(source), args[3]);
+    foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!migration.Succeeded) return 1;
+    File.WriteAllText(output, migration.SegText);
+    Console.WriteLine($"Invariant conditions: statements={migration.Statements}; helpers={migration.Helpers}; comments={migration.Comments}; structural round-trip OK. Preview only.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))
