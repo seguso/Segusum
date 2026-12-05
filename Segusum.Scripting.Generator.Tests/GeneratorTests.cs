@@ -350,7 +350,7 @@ public sealed class GeneratorTests
                         {
                             count = 4;
                         }
-                        // historical disabled code
+                        // historical disabled code /* another commented-out fragment */
                     }
                 }
             }

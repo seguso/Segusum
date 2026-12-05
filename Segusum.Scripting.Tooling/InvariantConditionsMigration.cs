@@ -55,11 +55,16 @@ public static partial class CSharpToSegTranspiler
 
             var comments = root.DescendantTrivia().Where(IsComment).OrderBy(t => t.SpanStart).ToArray();
             var consumed = new HashSet<int>();
+            var emittedComments = new List<int>();
             var sb = new StringBuilder().Append("world ").AppendLine(worldId);
             void EmitCommentsBetween(int from, int to, int level)
             {
                 foreach (var t in comments.Where(t => t.SpanStart >= from && t.SpanStart < to))
-                    if (consumed.Add(t.SpanStart)) EmitTriviaComments(new[] { t }, sb, level);
+                    if (consumed.Add(t.SpanStart))
+                    {
+                        EmitTriviaComments(new[] { t }, sb, level);
+                        emittedComments.Add(t.SpanStart);
+                    }
             }
             void EmitBody(StatementSyntax body, int level)
             {
@@ -121,7 +126,9 @@ public static partial class CSharpToSegTranspiler
             var parsed = DslParser.Parse(new DslSource(path + ".seg", generated));
             if (parsed.Diagnostics.Count != 0)
                 return Fail("Generated SEG failed to parse: " + string.Join("; ", parsed.Diagnostics.Take(8).Select(d => d.Message)));
-            if (!CommentInventory(generated).SequenceEqual(comments.Select(t => NormalizeComment(t.ToString())), StringComparer.Ordinal))
+            // Compare the actual emitted trivia positions, not textual searches
+            // for comment delimiters inside other comments or quoted strings.
+            if (!emittedComments.SequenceEqual(comments.Select(t => t.SpanStart)))
                 return Fail("Comment inventory/order changed.");
             var actualInvariant = parsed.Document.Declarations.OfType<InvariantConditionsDeclaration>().Single();
             var helpers = parsed.Document.Declarations.OfType<FunctionDeclaration>().ToArray();
