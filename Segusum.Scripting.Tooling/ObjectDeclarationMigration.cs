@@ -133,15 +133,15 @@ public static class ObjectDeclarationMigration
                     movedComments.Add(trivia.ToFullString());
                     events.Add(new(trivia.SpanStart, trivia.ToFullString(), 0));
                 }
-                else if (trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia))
-                    return Fail("Documentation comments require explicit migration support.", trivia.SpanStart);
+
             }
             var sb = new StringBuilder();
             var indent = 0;
             foreach (var item in events.OrderBy(x => x.Position))
             {
                 if (item.Delta < 0) indent += item.Delta;
-                sb.Append(' ', indent * 4).AppendLine(item.Text);
+                sb.Append(' ', indent * 4).Append(item.Text);
+                if (!item.Text.EndsWith("\n", StringComparison.Ordinal)) sb.AppendLine();
                 if (item.Delta > 0) indent += item.Delta;
             }
             entities.Add(new(name, isCharacter, properties, sb.ToString(), removal));
@@ -202,7 +202,9 @@ public static class ObjectDeclarationMigration
     }
 
     private static bool IsComment(SyntaxTrivia trivia) => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) ||
-        trivia.IsKind(SyntaxKind.MultiLineCommentTrivia);
+        trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) ||
+        trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia) ||
+        trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia);
     private static bool TryInteger(ExpressionSyntax expression, out int value)
     {
         if (expression is LiteralExpressionSyntax literal && literal.Token.Value is int n) { value = n; return true; }

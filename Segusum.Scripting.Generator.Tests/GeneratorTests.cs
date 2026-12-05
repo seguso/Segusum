@@ -604,6 +604,9 @@ public sealed class GeneratorTests
             {
                 int untouched = 2; // residual
                 // belongs to item
+                /// <summary>
+                /// Historical item documentation.
+                /// </summary>
                 LogicObj sampleItem = new LogicObj
                 {
                     name = "A sample".translatable(),
@@ -612,6 +615,7 @@ public sealed class GeneratorTests
                     genderNumber = GenderNumber.It,
                     CustomInvIcon = @"img\sample.png"
                 };
+                /** <summary>Actor documentation.</summary> */
                 Character sampleActor = new Character
                 {
                     name = "Actor",
@@ -630,6 +634,10 @@ public sealed class GeneratorTests
         Assert.DoesNotContain("sampleItem =", migrated.RemainingCSharp);
         Assert.Contains("// belongs to item", migrated.SegFiles["Objects1.seg"]);
         Assert.Contains("// priority", migrated.SegFiles["Objects1.seg"]);
+        Assert.Contains("/// Historical item documentation.", migrated.SegFiles["Objects1.seg"]);
+        Assert.Contains("/** <summary>Actor documentation.</summary> */", migrated.SegFiles["Characters.seg"]);
+        Assert.DoesNotContain("Historical item documentation.", migrated.RemainingCSharp);
+        Assert.DoesNotContain("Actor documentation.", migrated.RemainingCSharp);
         var again = ObjectDeclarationMigration.Migrate("sample.cs", input, "game");
         Assert.Equal(migrated.RemainingCSharp, again.RemainingCSharp);
         Assert.Equal(migrated.SegFiles["Objects1.seg"], again.SegFiles["Objects1.seg"]);
