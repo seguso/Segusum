@@ -567,3 +567,18 @@ end
 ```
 
 Both declare private instance fields, with unchanged engine defaults. Metadata values are compile-time strings, bools, integers or enum members. User-facing text is implicitly translatable; IDs and icon paths are not. `name` and `loId` are required; loId is unique across both kinds. The selective Roslyn command `migrate-objects INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` preserves non-object C# members and checks constant round-trips. No manual-coordinate support.
+
+## Aspect and alternate-position declarations (14C)
+
+```seg
+aspect examplePose:
+    serId = "stable-pose"
+end
+alternate-position examplePosition:
+    serId = "stable-position"
+end
+```
+
+Both declare private instance fields of the existing `Aspect` and `AlternatePosition` types. The sole required property is a constant nonempty string `serId`; it is not translated. IDs are unique within each type's own domain, including coexisting authored C# initializers. Rename changes field names and semantic references, never the ID. Runtime registration and savegame lookups remain unchanged.
+
+`migrate-visuals INPUT.cs --world WORLD --output NEW_DIR --remaining-csharp NEW.cs` uses the shared selective Roslyn migration to produce `Aspects.seg` and residual C# without editing the input. It accepts parameterless object initializers, preserves source order, associated comments including XML documentation, and verifies decoded values and residual C# equivalence. Other declarations remain C#. Validate locally before applying.

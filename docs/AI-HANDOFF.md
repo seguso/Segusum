@@ -265,3 +265,7 @@ Keep targeted verification under 120 seconds. Private game data stays private.
 ## Tranche 14B — objects and characters
 
 Static `object` and `character` declarations use constant text, bool, int and enum metadata. Both share the stable loId domain. Selective migration via `migrate-objects` writes preview SEG files and residual C#; other declaration types remain authored in C#. Manual hotspot coordinates are retired from the runtime and client. Build/test validation must run locally before applying consumer migration.
+
+## Tranche 14C — visual declarations
+
+Approved `aspect` and `alternate-position` declarations each require a nonempty constant `serId`. They generate private instance fields of the existing runtime types; IDs are never translated and are unique within each type's separate savegame domain. No rendering, asset or registration logic changes. The generic `migrate-visuals` CLI shares selective Roslyn migration with objects/characters, preserving comments, source order and residual C# members. Local consumer validation remains required.

@@ -646,6 +646,145 @@ public sealed class GeneratorTests
         Assert.False(ObjectDeclarationMigration.Migrate("sample.cs", input.Replace("actor-id", "sample-id"), "game").Succeeded);
     }
 
+    private const string ExampleVisuals = """
+        world game
+        aspect samplePose:
+            serId = "shared-id"
+        end
+        alternate-position samplePosition:
+            serId = "shared-id"
+        end
+        def pose ret Aspect:
+            ret samplePose
+        end
+        def position ret AlternatePosition:
+            ret samplePosition
+        end
+        """;
+
+    [Fact]
+    public void VisualDeclarations_GeneratePrivateFieldsAndBindStableIds()
+    {
+        var result = Run(ExampleVisuals, "public Aspect FromCSharp() => samplePose; public AlternatePosition PositionFromCSharp() => samplePosition;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var world = result.Compilation.GetTypeByMetadataName("Demo.World")!;
+        foreach (var (name, type) in new[] { ("samplePose", "Seg.Aspect"), ("samplePosition", "Seg.AlternatePosition") })
+        {
+            var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(world.GetMembers(name)));
+            Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+            Assert.False(field.IsStatic);
+            Assert.Equal(type, field.Type.ToDisplayString());
+            var root = CSharpSyntaxTree.ParseText(Generated(result)).GetRoot();
+            var variable = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>()
+                .Single(x => x.Identifier.ValueText == name);
+            var creation = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax>(variable.Initializer!.Value);
+            var assignment = Assert.IsType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>(Assert.Single(creation.Initializer!.Expressions));
+            Assert.Equal("serId", assignment.Left.ToString());
+            Assert.True(SyntaxFactory.AreEquivalent(SyntaxFactory.ParseExpression("\"shared-id\""), assignment.Right));
+        }
+    }
+
+    [Fact]
+    public void VisualDeclarations_RejectInvalidIdsPropertiesAndCollisions()
+    {
+        foreach (var (source, message) in new[]
+        {
+            (ExampleVisuals.Replace("serId = \"shared-id\"", "serId = \"\""), "serId must be a non-empty"),
+            (ExampleVisuals.Replace("serId = \"shared-id\"", "other = \"shared-id\""), "Unknown or unsupported visual property"),
+            (ExampleVisuals.Replace("serId = \"shared-id\"", "serId = 42"), "requires a constant string"),
+            (ExampleVisuals.Replace("serId = \"shared-id\"", ""), "Missing required visual property"),
+            (ExampleVisuals.Replace("serId = \"shared-id\"", "serId = \"shared-id\"\n    serId = \"second\""), "Duplicate visual property"),
+            (ExampleVisuals + "\naspect secondPose:\n    serId = \"shared-id\"\nend\n", "Duplicate aspect serId"),
+            (ExampleVisuals + "\nalternate-position secondPosition:\n    serId = \"shared-id\"\nend\n", "Duplicate alternate-position serId"),
+            (ExampleVisuals.Replace("samplePosition", "samplePose"), "Duplicate or normalized-colliding visual")
+        })
+            Assert.Contains(Run(source).Diagnostics, d => d.GetMessage().Contains(message, StringComparison.Ordinal));
+        Assert.Contains(Run(ExampleVisuals, "private Aspect other = new Aspect { serId = \"shared-id\" };").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate aspect serId"));
+        Assert.Contains(Run(ExampleVisuals, "private AlternatePosition other = new AlternatePosition(\"shared-id\");").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate alternate-position serId"));
+        Assert.Contains(Run(ExampleVisuals, "private Aspect samplePose = new Aspect();").Diagnostics,
+            d => d.GetMessage().Contains("already has a C# declaration"));
+    }
+
+    [Fact]
+    public void VisualDeclarations_MixedLanguageReferencesAndRename()
+    {
+        var result = Run(ExampleVisuals, "public Aspect FromCSharp() => samplePose; public AlternatePosition PositionFromCSharp() => samplePosition;");
+        Assert.Empty(result.Diagnostics);
+        AssertGeneratedCompilationSucceeds(result);
+        var authorTree = result.Compilation.SyntaxTrees.First(t => !SegusumGeneratedSource.IsGenerated(t));
+        var compilation = result.Compilation.ReplaceSyntaxTree(authorTree, authorTree.WithFilePath("World.cs"));
+        var workspace = new DslSemanticWorkspace(compilation, compilation.GetTypeByMetadataName("Demo.World")!,
+            new[] { new DslSource("test.seg", ExampleVisuals) });
+        foreach (var (line, column, kind, newName) in new[]
+        {
+            (2, 9, "aspect", "renamedPose"), (5, 21, "alternate-position", "renamedPosition")
+        })
+        {
+            var definition = workspace.GetDefinition("test.seg", line, column);
+            Assert.NotNull(definition);
+            Assert.Equal(kind, definition!.DslSymbol!.Kind);
+            var references = workspace.FindReferences("test.seg", line, column);
+            Assert.Contains(references, r => r.Location.Language == "CSharp");
+            Assert.Contains(references, r => r.Location.Language == "Segusum");
+            var rename = workspace.RenameSymbol("test.seg", line, column, newName);
+            Assert.True(rename.Succeeded, string.Join("; ", rename.Diagnostics.Select(d => d.Message)));
+            Assert.Contains(rename.Edits, e => e.Path != "test.seg");
+            Assert.DoesNotContain(rename.Edits, e => e.Path == "test.seg" && (e.Span.Line == 3 || e.Span.Line == 6));
+        }
+    }
+
+    [Fact]
+    public void VisualDeclarations_SelectiveMigrationPreservesOrderCommentsAndResidual()
+    {
+        const string input = """
+            partial class World
+            {
+                // not part of migration
+                int untouched = 2;
+
+                /// <summary>Pose documentation.</summary>
+                Aspect samplePose = new Aspect { serId = "same" }; // pose rationale
+                //Aspect disabled = new Aspect { serId = "disabled" };
+                AlternatePosition samplePosition = new AlternatePosition { serId = "same" };
+                /** <summary>Second pose.</summary> */
+                Aspect secondPose = new Aspect { serId = "second" };
+                // belongs to residual
+                int other = 3;
+            }
+            """;
+        var migrated = ObjectDeclarationMigration.MigrateVisuals("sample.cs", input, "game");
+        Assert.True(migrated.Succeeded, string.Join("; ", migrated.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(2, migrated.AspectCount);
+        Assert.Equal(1, migrated.AlternatePositionCount);
+        var seg = Assert.Single(migrated.SegFiles).Value;
+        Assert.Contains("/// <summary>Pose documentation.</summary>", seg);
+        Assert.Contains("// pose rationale", seg);
+        Assert.Contains("//Aspect disabled =", seg);
+        Assert.Contains("/** <summary>Second pose.</summary> */", seg);
+        Assert.DoesNotContain("not part of migration", seg);
+        Assert.DoesNotContain("belongs to residual", seg);
+        Assert.Contains("not part of migration", migrated.RemainingCSharp);
+        Assert.Contains("belongs to residual", migrated.RemainingCSharp);
+        Assert.Contains("int other = 3;", migrated.RemainingCSharp);
+        Assert.DoesNotContain("samplePose =", migrated.RemainingCSharp);
+        Assert.True(seg.IndexOf("aspect samplePose:", StringComparison.Ordinal) < seg.IndexOf("alternate-position samplePosition:", StringComparison.Ordinal));
+        Assert.True(seg.IndexOf("alternate-position samplePosition:", StringComparison.Ordinal) < seg.IndexOf("aspect secondPose:", StringComparison.Ordinal));
+        Assert.Equal(seg, ObjectDeclarationMigration.MigrateVisuals("sample.cs", input, "game").SegFiles["Aspects.seg"]);
+        AssertGeneratedCompilationSucceeds(Run(seg));
+        Assert.False(ObjectDeclarationMigration.MigrateVisuals("sample.cs", input.Replace("serId = \"second\"", "serId = \"same\""), "game").Succeeded);
+        var root = Path.Combine(Path.GetTempPath(), "seg-visual-translations-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Aspects.seg"), seg);
+            Assert.Empty(new Segusum.Translator.Core.SourceStringExtractor().Extract(root, new[] { "Aspects.seg" }));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private const string ExampleRoom = "room sampleRoom:\n    roomId = \"sample-id\"\n    nameForMap = \"Sample name\"\n    whatToSayWhenEnteringRoom = \"Sample arrival\"\n    toTheRoom = \"Sample direction\"\nend\n";
 
     [Fact]

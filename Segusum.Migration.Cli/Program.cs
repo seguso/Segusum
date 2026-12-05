@@ -9,6 +9,7 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
     Console.WriteLine("segusum migrate-rooms <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-objectives <file.cs> --world WORLD --output NEW.seg [--class NAME]");
     Console.WriteLine("segusum migrate-objects <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
+    Console.WriteLine("segusum migrate-visuals <file.cs> --world WORLD --output NEW_DIR --remaining-csharp NEW.cs [--class NAME]");
     Console.WriteLine("segusum migrate-room-aspects <file.cs> <rooms.seg> --output NEW.seg");
     Console.WriteLine("segusum migrate-room-behaviors <rooms.seg> <handlers.seg> <names.cs> <cycles.cs> --output NEW_DIR");
     Console.WriteLine("segusum migrate-invariants <file.cs> --world WORLD --output NEW.seg");
@@ -115,7 +116,8 @@ if (string.Equals(args[0], "migrate-objectives", StringComparison.OrdinalIgnoreC
     Console.WriteLine($"Migrated {objectivesResult.Objectives.Count} objective declarations. Review preview before replacing source.");
     return 0;
 }
-if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase))
+if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase) ||
+    string.Equals(args[0], "migrate-visuals", StringComparison.OrdinalIgnoreCase))
 {
     if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
     var inputPath = Path.GetFullPath(args[1]);
@@ -139,6 +141,17 @@ if (string.Equals(args[0], "migrate-objects", StringComparison.OrdinalIgnoreCase
         string.Equals(inputPath, objectRemaining, StringComparison.OrdinalIgnoreCase))
     {
         Console.Error.WriteLine("Specify --world, a new output directory and a new remaining C# path."); return 2;
+    }
+    if (string.Equals(args[0], "migrate-visuals", StringComparison.OrdinalIgnoreCase))
+    {
+        var visuals = ObjectDeclarationMigration.MigrateVisuals(inputPath, File.ReadAllText(inputPath), objectWorld, objectClass);
+        foreach (var diagnostic in visuals.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+        if (!visuals.Succeeded) return 1;
+        Directory.CreateDirectory(objectOutput);
+        foreach (var file in visuals.SegFiles) File.WriteAllText(Path.Combine(objectOutput, file.Key), file.Value);
+        File.WriteAllText(objectRemaining, visuals.RemainingCSharp);
+        Console.WriteLine($"Migrated {visuals.AspectCount} aspects and {visuals.AlternatePositionCount} alternate positions.");
+        return 0;
     }
     var objects = ObjectDeclarationMigration.Migrate(inputPath, File.ReadAllText(inputPath), objectWorld, objectClass);
     foreach (var diagnostic in objects.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);

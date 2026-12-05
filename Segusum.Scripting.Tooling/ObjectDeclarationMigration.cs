@@ -17,18 +17,47 @@ public sealed record ObjectMigrationOutput(IReadOnlyDictionary<string, string> S
     public bool Succeeded => Diagnostics.Count == 0;
 }
 
-/// <summary>Selective, non-destructive migration of static object and character metadata.</summary>
+public sealed record VisualMigrationOutput(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
+    int AspectCount, int AlternatePositionCount, IReadOnlyList<MigrationDiagnostic> Diagnostics)
+{
+    public bool Succeeded => Diagnostics.Count == 0;
+}
+
+/// <summary>Selective, non-destructive migration of static world entity metadata.</summary>
 public static class ObjectDeclarationMigration
 {
     private sealed record Property(string Name, string Kind, string Value, string Rendered);
     private sealed record Event(int Position, string Text, int Delta);
-    private sealed record Entity(string Name, bool Character, IReadOnlyList<Property> Properties, string Text, TextSpan Removal);
+    private sealed record Entity(string Name, string Type, IReadOnlyList<Property> Properties, string Text, TextSpan Removal);
+    private sealed record SelectiveResult(IReadOnlyDictionary<string, string> SegFiles, string RemainingCSharp,
+        int FirstCount, int SecondCount, IReadOnlyList<MigrationDiagnostic> Diagnostics);
 
     public static ObjectMigrationOutput Migrate(string path, string source, string worldId, string className = "World")
     {
+        var result = MigrateCore(path, source, worldId, className, visuals: false);
+        return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
+    }
+
+    public static VisualMigrationOutput MigrateVisuals(string path, string source, string worldId, string className = "World")
+    {
+        var result = MigrateCore(path, source, worldId, className, visuals: true);
+        return new(result.SegFiles, result.RemainingCSharp, result.FirstCount, result.SecondCount, result.Diagnostics);
+    }
+
+    private static SelectiveResult MigrateCore(string path, string source, string worldId, string className, bool visuals)
+    {
+        bool SelectedType(string type) => visuals ? type is "Aspect" or "AlternatePosition" : type is "LogicObj" or "Character";
+        bool Supported(string name) => visuals ? name == "serId" : DslObjectSemantics.IsSupported(name);
+        bool StringProperty(string name) => visuals ? name == "serId" : DslObjectSemantics.IsStringProperty(name);
+        bool Translatable(string name) => !visuals && DslObjectSemantics.IsTranslatable(name);
+        string Keyword(string type) => type switch
+        {
+            "Aspect" => "aspect", "AlternatePosition" => "alternate-position",
+            "Character" => "character", _ => "object"
+        };
         var tree = CSharpSyntaxTree.ParseText(source, path: path);
         var root = tree.GetRoot();
-        ObjectMigrationOutput Fail(string reason, int offset = 0) => new(
+        SelectiveResult Fail(string reason, int offset = 0) => new(
             new Dictionary<string, string>(), source, 0, 0,
             new[] { new MigrationDiagnostic(MigrationUnitStatus.Unsupported, path,
                 tree.GetLineSpan(new TextSpan(offset, 0)).StartLinePosition.Line + 1, reason) });
@@ -40,16 +69,16 @@ public static class ObjectDeclarationMigration
         if (!world.Modifiers.Any(x => x.IsKind(SyntaxKind.PartialKeyword)))
             return Fail("Expected a partial world class.");
         var names = new HashSet<string>(StringComparer.Ordinal);
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var ids = new HashSet<(string Domain, string Id)>();
         var entities = new List<Entity>();
         var movedComments = new List<string>();
         foreach (var field in world.Members.OfType<FieldDeclarationSyntax>())
         {
             var type = field.Declaration.Type.ToString();
-            if (type is not ("LogicObj" or "Character")) continue;
+            if (!SelectedType(type)) continue;
             if (field.AttributeLists.Count != 0 || field.Modifiers.Any(x => !x.IsKind(SyntaxKind.PrivateKeyword)) ||
                 field.Declaration.Variables.Count != 1)
-                return Fail("Unsupported object/character field declaration.", field.SpanStart);
+                return Fail("Unsupported selected entity field declaration.", field.SpanStart);
             var variable = field.Declaration.Variables[0];
             var name = variable.Identifier.ValueText;
             if (variable.Identifier.Text != name || !SyntaxFacts.IsValidIdentifier(name) || !names.Add(name))
@@ -58,14 +87,13 @@ public static class ObjectDeclarationMigration
                 creation.Type.ToString() != type || creation.ArgumentList?.Arguments.Count > 0 ||
                 creation.Initializer is not { } initializer || !initializer.IsKind(SyntaxKind.ObjectInitializerExpression))
                 return Fail("Expected a parameterless object initializer.", variable.SpanStart);
-            var isCharacter = type == "Character";
-            var events = new List<Event> { new(field.SpanStart, (isCharacter ? "character " : "object ") + name + ":", 1) };
+            var events = new List<Event> { new(field.SpanStart, Keyword(type) + " " + name + ":", 1) };
             var properties = new List<Property>();
             var propertyNames = new HashSet<string>(StringComparer.Ordinal);
             foreach (var expression in initializer.Expressions)
             {
                 if (expression is not AssignmentExpressionSyntax assignment || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
-                    assignment.Left is not IdentifierNameSyntax left || !DslObjectSemantics.IsSupported(left.Identifier.ValueText) ||
+                    assignment.Left is not IdentifierNameSyntax left || !Supported(left.Identifier.ValueText) ||
                     !propertyNames.Add(left.Identifier.ValueText))
                     return Fail("Unknown, duplicate or unsupported object property.", expression.SpanStart);
                 var propertyName = left.Identifier.ValueText;
@@ -77,27 +105,28 @@ public static class ObjectDeclarationMigration
                     rhs = method.Expression;
                     translated = true;
                 }
-                if (translated && !DslObjectSemantics.IsTranslatable(propertyName))
+                if (translated && !Translatable(propertyName))
                     return Fail("Unexpected translation marker on non-text property.", expression.SpanStart);
                 Property? property = null;
                 if (rhs is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) &&
-                    DslObjectSemantics.IsStringProperty(propertyName))
+                    StringProperty(propertyName))
                 {
                     var value = literal.Token.ValueText;
-                    if (propertyName == "loId" && (string.IsNullOrWhiteSpace(value) || !ids.Add(value)))
-                        return Fail("Invalid or duplicate loId.", expression.SpanStart);
+                    var idProperty = visuals ? "serId" : "loId";
+                    if (propertyName == idProperty && (string.IsNullOrWhiteSpace(value) || !ids.Add((visuals ? type : "LogicObj", value))))
+                        return Fail("Invalid or duplicate " + idProperty + ".", expression.SpanStart);
                     property = new(propertyName, "string", value, Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(value, true));
                 }
-                else if (!DslObjectSemantics.IsStringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
+                else if (!StringProperty(propertyName) && rhs is LiteralExpressionSyntax boolean &&
                          (boolean.IsKind(SyntaxKind.TrueLiteralExpression) || boolean.IsKind(SyntaxKind.FalseLiteralExpression)))
                     property = new(propertyName, "bool", boolean.Token.ValueText, boolean.Token.Text);
-                else if (!DslObjectSemantics.IsStringProperty(propertyName) &&
+                else if (!StringProperty(propertyName) &&
                          TryInteger(rhs, out var number))
                 {
                     var value = number.ToString(CultureInfo.InvariantCulture);
                     property = new(propertyName, "number", value, value);
                 }
-                else if (!DslObjectSemantics.IsStringProperty(propertyName) && rhs is MemberAccessExpressionSyntax access &&
+                else if (!StringProperty(propertyName) && rhs is MemberAccessExpressionSyntax access &&
                          access.Expression is IdentifierNameSyntax enumName && access.Name is IdentifierNameSyntax enumMember)
                 {
                     var value = enumName.Identifier.ValueText + "." + enumMember.Identifier.ValueText;
@@ -107,8 +136,8 @@ public static class ObjectDeclarationMigration
                 properties.Add(property);
                 events.Add(new(expression.SpanStart, property.Name + " = " + property.Rendered, 0));
             }
-            if (!propertyNames.Contains("name") || !propertyNames.Contains("loId"))
-                return Fail("Object/character requires name and loId.", field.SpanStart);
+            if (visuals ? !propertyNames.Contains("serId") : !propertyNames.Contains("name") || !propertyNames.Contains("loId"))
+                return Fail(visuals ? "Aspect/alternate-position requires serId." : "Object/character requires name and loId.", field.SpanStart);
             events.Add(new(initializer.CloseBraceToken.SpanStart, "end", -1));
             // Move the field's own trivia, including directly adjacent leading comments.
             // Detached historical sections remain in the residual C# file.
@@ -144,9 +173,9 @@ public static class ObjectDeclarationMigration
                 if (!item.Text.EndsWith("\n", StringComparison.Ordinal)) sb.AppendLine();
                 if (item.Delta > 0) indent += item.Delta;
             }
-            entities.Add(new(name, isCharacter, properties, sb.ToString(), removal));
+            entities.Add(new(name, type, properties, sb.ToString(), removal));
         }
-        if (entities.Count == 0) return Fail("No object/character declarations found.");
+        if (entities.Count == 0) return Fail("No selected entity declarations found.");
         var remaining = new StringBuilder(source);
         foreach (var entity in entities.OrderByDescending(x => x.Removal.Start))
             remaining.Remove(entity.Removal.Start, entity.Removal.Length);
@@ -155,7 +184,7 @@ public static class ObjectDeclarationMigration
             return Fail("Residual C# failed to parse.");
         var residualWorld = residualTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single(x => x.Identifier.ValueText == className);
         var retainedMembers = world.Members.Where(m => m is not FieldDeclarationSyntax f ||
-            f.Declaration.Type.ToString() is not ("LogicObj" or "Character")).ToArray();
+            !SelectedType(f.Declaration.Type.ToString())).ToArray();
         if (retainedMembers.Length != residualWorld.Members.Count ||
             retainedMembers.Where((m, i) => !SyntaxFactory.AreEquivalent(m, residualWorld.Members[i])).Any())
             return Fail("Residual C# member equivalence failed.");
@@ -178,12 +207,27 @@ public static class ObjectDeclarationMigration
             for (var i = 0; i < selected.Length; i++)
             {
                 var expected = selected[i];
-                if (parsed.Document.Declarations[i] is not ObjectDeclaration actual ||
-                    actual.Name != expected.Name || actual.IsCharacter != expected.Character ||
-                    actual.Properties.Count != expected.Properties.Count) return false;
-                for (var j = 0; j < actual.Properties.Count; j++)
+                string actualName, actualType;
+                (string Name, DslExpression Value)[] properties;
+                switch (parsed.Document.Declarations[i])
                 {
-                    var property = actual.Properties[j];
+                    case ObjectDeclaration actual when !visuals:
+                        actualName = actual.Name;
+                        actualType = actual.RuntimeType;
+                        properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
+                        break;
+                    case VisualDeclaration actual when visuals:
+                        actualName = actual.Name;
+                        actualType = actual.RuntimeType;
+                        properties = actual.Properties.Select(p => (p.Name, p.Value)).ToArray();
+                        break;
+                    default: return false;
+                }
+                if (actualName != expected.Name || actualType != expected.Type ||
+                    properties.Length != expected.Properties.Count) return false;
+                for (var j = 0; j < properties.Length; j++)
+                {
+                    var property = properties[j];
                     var before = expected.Properties[j];
                     if (property.Name != before.Name || !SameValue(property.Value, before)) return false;
                 }
@@ -191,8 +235,14 @@ public static class ObjectDeclarationMigration
             files.Add(name, seg);
             return true;
         }
-        var objects = entities.Where(x => !x.Character).ToArray();
-        var characters = entities.Where(x => x.Character).ToArray();
+        if (visuals)
+        {
+            if (!AddFile("Aspects.seg", entities.ToArray())) return Fail("Visual SEG round-trip failed.");
+            return new(files, remaining.ToString(), entities.Count(x => x.Type == "Aspect"),
+                entities.Count(x => x.Type == "AlternatePosition"), Array.Empty<MigrationDiagnostic>());
+        }
+        var objects = entities.Where(x => x.Type == "LogicObj").ToArray();
+        var characters = entities.Where(x => x.Type == "Character").ToArray();
         var size = Math.Max(1, (objects.Length + 2) / 3);
         for (var i = 0; i < objects.Length; i += size)
             if (!AddFile("Objects" + (i / size + 1) + ".seg", objects.Skip(i).Take(size).ToArray()))

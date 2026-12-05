@@ -93,6 +93,8 @@ public static partial class DslParser
                     case "prepare-dialog": result.Add(new PrepareDialogDeclaration(ParseBody(true), span)); break;
                     case "object": result.Add(ParseObject(span, false)); break;
                     case "character": result.Add(ParseObject(span, true)); break;
+                    case "aspect": result.Add(ParseVisual(span, false)); break;
+                    case "alternate-position": result.Add(ParseVisual(span, true)); break;
                     case "objective": result.Add(profile.Measure("ParseDeclaration.objective", () => ParseObjective(span))); break;
                     case "room": result.Add(profile.Measure("ParseDeclaration.room", () => ParseRoom(span))); break;
                     case "state": result.Add(profile.Measure("ParseDeclaration.state", () => ParseState(span))); break;
@@ -152,6 +154,20 @@ public static partial class DslParser
             }
             Need("end");
             return new ObjectDeclaration(name.Text, isCharacter, properties, span) { NameSpan = name.Span };
+        }
+        private VisualDeclaration ParseVisual(SourceSpan span, bool isAlternatePosition)
+        {
+            var name = WordToken();
+            Need(":"); RequireLineEnd(); SkipTerminators();
+            var properties = new List<VisualPropertyDeclaration>();
+            while (!Is("end") && Current.Kind != DslTokenKind.EndOfFile)
+            {
+                var property = WordToken(); Need("=");
+                properties.Add(new VisualPropertyDeclaration(property.Text, RootExpression(), property.Span));
+                RequireLineEnd(); SkipTerminators();
+            }
+            Need("end");
+            return new VisualDeclaration(name.Text, isAlternatePosition, properties, span) { NameSpan = name.Span };
         }
         private ObjectiveDeclaration ParseObjective(SourceSpan span)
         {

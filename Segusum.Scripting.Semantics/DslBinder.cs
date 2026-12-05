@@ -10,7 +10,7 @@ using Segusum.Scripting.Core;
 
 namespace Segusum.Scripting.Semantics;
 
-public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character }
+public enum BoundSymbolKind { Local, Parameter, State, Function, Cycle, CycleElementId, NamedCutsceneId, CSharpField, CSharpProperty, CSharpMethod, ContextualIt, Room, Objective, Object, Character, Aspect, AlternatePosition }
 public sealed record BoundValue(ITypeSymbol? Type, string CSharpName, ISymbol? Symbol, BoundSymbolKind Kind);
 public sealed record BoundArgument(DslArgument Source, IParameterSymbol? Parameter, string ParameterName);
 public sealed record BoundCall(IMethodSymbol? Method, string TargetName, IReadOnlyList<BoundArgument> Arguments, ITypeSymbol? ReturnType, DslExpression? Receiver = null);
@@ -208,6 +208,10 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
+                case VisualDeclaration visual:
+                    AddDslIdentity(visual.Name, visual.Keyword, visual.NameSpan);
+                    RecordDslReference(visual.Name, visual.NameSpan, visual.IsAlternatePosition ? BoundSymbolKind.AlternatePosition : BoundSymbolKind.Aspect, visual.Name, "definition");
+                    break;
                 case ObjectDeclaration entity:
                     AddDslIdentity(entity.Name, entity.Keyword, entity.NameSpan);
                     RecordDslReference(entity.Name, entity.NameSpan, entity.IsCharacter ? BoundSymbolKind.Character : BoundSymbolKind.Object, entity.Name, "definition");
@@ -245,6 +249,7 @@ public sealed class DslBinder
         BindRoomDeclarations(declarations);
         BindObjectiveDeclarations(declarations);
         BindObjectDeclarations(declarations);
+        BindVisualDeclarations(declarations);
         foreach (var state in declarations.OfType<StateDeclaration>())
         {
             var stateType = TypeOf(state.Type);
@@ -565,6 +570,95 @@ public sealed class DslBinder
             foreach (var required in new[] { "name", "loId" })
                 if (!properties.Contains(required))
                     Report("SEGDSL344", $"Missing required entity property '{required}'.", entity.NameSpan);
+        }
+    }
+
+    private void BindVisualDeclarations(IReadOnlyList<DslDeclaration> declarations)
+    {
+        var visuals = declarations.OfType<VisualDeclaration>().ToArray();
+        if (visuals.Length == 0) return;
+        var aspect = GetTypeByMetadataName("Seg.Aspect");
+        var position = GetTypeByMetadataName("Seg.AlternatePosition");
+        var aspectIds = new HashSet<string>(StringComparer.Ordinal);
+        var positionIds = new HashSet<string>(StringComparer.Ordinal);
+        // Runtime registration and savegame lookups use separate ID domains.
+        // Authored C# fields can coexist with migrated SEG fields.
+        foreach (var field in world.GetMembers().OfType<IFieldSymbol>())
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            if (field.IsStatic || SegusumGeneratedSource.IsGenerated(field) ||
+                field.Type is not INamedTypeSymbol fieldType) continue;
+            var ids = aspect != null && (SymbolEqualityComparer.Default.Equals(fieldType, aspect) || IsDerivedFrom(fieldType, aspect))
+                ? aspectIds : position != null && (SymbolEqualityComparer.Default.Equals(fieldType, position) || IsDerivedFrom(fieldType, position))
+                ? positionIds : null;
+            if (ids == null) continue;
+            foreach (var reference in field.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax(bindCancellation) is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax variable ||
+                    variable.Initializer?.Value is not Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax creation) continue;
+                var semantic = compilation.GetSemanticModel(creation.SyntaxTree);
+                var assignment = creation.Initializer?.Expressions
+                    .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>()
+                    .FirstOrDefault(x => x.Left.ToString() == "serId");
+                // An explicit initializer overrides the constructor argument.
+                var idExpression = assignment?.Right;
+                if (idExpression == null && ids == positionIds && creation.ArgumentList?.Arguments.Count == 1)
+                    idExpression = creation.ArgumentList.Arguments[0].Expression;
+                if (idExpression == null) continue;
+                var constant = semantic.GetConstantValue(idExpression, bindCancellation);
+                if (constant.HasValue && constant.Value is string id) ids.Add(id);
+            }
+        }
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var globalNames = model.DslDefinitions.Keys.Where(x => x.ScopeSpan == default)
+            .GroupBy(x => NormalizeKey(x.Name)).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var visual in visuals)
+        {
+            bindCancellation.ThrowIfCancellationRequested();
+            var type = visual.IsAlternatePosition ? position : aspect;
+            var ids = visual.IsAlternatePosition ? positionIds : aspectIds;
+            if (type == null)
+            {
+                Report("SEGDSL345", $"Missing runtime type '{visual.RuntimeType}'.", visual.NameSpan);
+                continue;
+            }
+            if (!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(visual.Name) || visual.Name.Contains('-'))
+                Report("SEGDSL345", $"Invalid {visual.Keyword} field name '{visual.Name}'.", visual.NameSpan);
+            if (world.GetMembers(Name(visual.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL345", $"Visual '{visual.Name}' already has a C# declaration.", visual.NameSpan);
+            var key = NormalizeKey(visual.Name);
+            if (!seenNames.Add(key) || (globalNames.TryGetValue(key, out var count) && count > 1))
+                Report("SEGDSL345", $"Duplicate or normalized-colliding visual declaration '{visual.Name}'.", visual.NameSpan);
+            AddGlobal(visual.Name, type, visual.NameSpan, visual.IsAlternatePosition ? BoundSymbolKind.AlternatePosition : BoundSymbolKind.Aspect);
+            var properties = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in visual.Properties)
+            {
+                if (!properties.Add(property.Name))
+                    Report("SEGDSL345", $"Duplicate visual property '{property.Name}'.", property.Span);
+                if (property.Name != "serId")
+                {
+                    Report("SEGDSL345", $"Unknown or unsupported visual property '{property.Name}'.", property.Span);
+                    continue;
+                }
+                var member = type.GetMembers("serId").OfType<IFieldSymbol>().FirstOrDefault(x =>
+                    !x.IsStatic && !x.IsReadOnly && x.DeclaredAccessibility == Accessibility.Public &&
+                    x.Type.SpecialType == SpecialType.System_String);
+                if (member == null)
+                    Report("SEGDSL345", $"'{visual.RuntimeType}.serId' is not a writable string field.", property.Span);
+                else RecordReference(property.Name, property.Span, BoundSymbolKind.CSharpField, member, null, "name");
+                if (!DslRoomSemantics.TryGetString(property.Value, out var literal))
+                {
+                    Report("SEGDSL345", "serId requires a constant string.", property.Value.Span);
+                    continue;
+                }
+                var id = DslLiteralSemantics.Decode(literal);
+                if (string.IsNullOrWhiteSpace(id))
+                    Report("SEGDSL345", "serId must be a non-empty, non-translatable string.", literal.Span);
+                else if (!ids.Add(id))
+                    Report("SEGDSL345", $"Duplicate {visual.Keyword} serId '{id}'.", literal.Span);
+            }
+            if (!properties.Contains("serId"))
+                Report("SEGDSL345", "Missing required visual property 'serId'.", visual.NameSpan);
         }
     }
 

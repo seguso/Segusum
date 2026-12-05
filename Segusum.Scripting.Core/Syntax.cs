@@ -36,6 +36,13 @@ public sealed record ObjectDeclaration(string Name,bool IsCharacter,IReadOnlyLis
     public string Keyword => IsCharacter ? "character" : "object";
     public string RuntimeType => IsCharacter ? "Character" : "LogicObj";
 }
+public sealed record VisualPropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
+public sealed record VisualDeclaration(string Name,bool IsAlternatePosition,IReadOnlyList<VisualPropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
+{
+    public SourceSpan NameSpan { get; init; } = Span;
+    public string Keyword => IsAlternatePosition ? "alternate-position" : "aspect";
+    public string RuntimeType => IsAlternatePosition ? "AlternatePosition" : "Aspect";
+}
 public sealed record ObjectivePropertyDeclaration(string Name,DslExpression Value,SourceSpan Span) : DslNode(Span);
 public sealed record ObjectiveDeclaration(string Name,IReadOnlyList<ObjectivePropertyDeclaration> Properties,SourceSpan Span) : DslDeclaration(Span)
 {
