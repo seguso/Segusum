@@ -54,13 +54,16 @@ function packageDev() {
         for (const name of ['LICENSE', 'LICENSE.md', 'LICENSE.txt']) {
             if (existsSync(join(root, name))) cpSync(join(root, name), join(stage, name));
         }
+        if (!['LICENSE', 'LICENSE.md', 'LICENSE.txt'].some(name => existsSync(join(stage, name)))) {
+            cpSync(join(root, '..', 'LICENSE'), join(stage, 'LICENSE'));
+        }
         manifest.version = version;
         writeJson(join(stage, 'package.json'), manifest);
         const lock = readJson(join(stage, 'package-lock.json'));
         lock.version = version;
         lock.packages[''].version = version;
         writeJson(join(stage, 'package-lock.json'), lock);
-        run('vsce package --allow-missing-repository --out ' + filename, stage);
+        run('vsce package --out ' + filename, stage);
         cpSync(join(stage, filename), join(root, filename), { force: false, errorOnExist: true });
         console.log('Packaged ' + filename + ' (source manifests unchanged).');
         return filename;
