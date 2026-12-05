@@ -32,7 +32,10 @@ if (args.includes('--build')) {
 }
 assert.ok(fs.existsSync(project), 'Missing project: ' + project);
 assert.ok(fs.existsSync(host), 'Missing host: ' + host + '; run with --build');
-const gameSource = path.join(root, 'Gameplay', 'ActionHandlers.seg');
+const gameSource = path.resolve(option('--source', path.join(root, 'Gameplay', 'ActionHandlers.seg')));
+const consumerSymbol = option('--symbol', null);
+const expectedDefinitionFile = option('--definition-file', null);
+if (expectedDefinitionFile && !consumerSymbol) throw new Error('--definition-file requires --symbol');
 const fixtureA = path.join(root, 'Gameplay', 'Lsp tranche3 caller test.seg');
 const fixtureB = path.join(root, 'Gameplay', 'Lsp tranche3 definition test.seg');
 assert.ok(!fs.existsSync(fixtureA) && !fs.existsSync(fixtureB), 'Fixture file names already exist on disk');
@@ -149,14 +152,18 @@ try {
   notify('initialized');
   check('LSP initialize and advertised capabilities');
 
-  // Baseline Litgir definition through the actual LSP transport.
-  const text = fs.readFileSync(gameSource, 'utf8').replace(/^\uFEFF/, '');
-  const real = 'attraversanoForestaEdIncontranoTilly';
-  open(gameSource, 1, text);
-  const definition = await request('textDocument/definition', at(gameSource, text, real));
-  assert.ok(definition && fileURLToPath(definition.uri).endsWith('worldBeforeRoomChange.cs'));
-  check('real Litgir definition via LSP');
-  close(gameSource);
+  // Optional external-consumer definition probe. Real symbols belong in
+  // the consumer's local invocation, never in the public engine repository.
+  if (consumerSymbol) {
+    const text = fs.readFileSync(gameSource, 'utf8').replace(/^\uFEFF/, '');
+    open(gameSource, 1, text);
+    const definition = await request('textDocument/definition', at(gameSource, text, consumerSymbol));
+    assert.ok(definition, 'Consumer symbol did not resolve');
+    if (expectedDefinitionFile)
+      assert.ok(fileURLToPath(definition.uri).endsWith(expectedDefinitionFile));
+    check('consumer definition via LSP');
+    close(gameSource);
+  }
 
   open(fixtureA, 1, callerText(original));
   open(fixtureB, 1, declarationText(original));
@@ -385,8 +392,8 @@ try {
     assert.ok(report.concurrency.fastLaneWhileSemanticActive >= 1, 'Expected fast lane to run concurrently');
   }
   if (args.includes('--binding-cache')) {
-    report.bindingCache.generatedCompilation = [...report.stderr.matchAll(/generatedSegusumTrees=(\d+) mikeHelper=(True|False)/g)]
-      .map(x => ({ generatedTrees: Number(x[1]), mikeHelper: x[2] === 'True' }));
+    report.bindingCache.generatedCompilation = [...report.stderr.matchAll(/generatedSegusumTrees=(\d+)/g)]
+      .map(x => ({ generatedTrees: Number(x[1]) }));
     report.bindingCache.binderProfiles = report.stderr.split(/\r?\n/).filter(x => x.startsWith('semanticWorkspace phase=binderBind '));
     if (report.bindingCache.generatedCompilation.some(x => x.generatedTrees === 0))
       console.warn('Generator output missing from Roslyn compilation; benchmark comparability needs investigation.');

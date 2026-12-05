@@ -68,7 +68,7 @@
             "name": "DSL: baseline Litgir (tranche 1)",
             "type": "node-terminal",
             "request": "launch",
-            "command": "node Segusum.VSCode/test/semanticBaseline.mjs --build",
+            "command": "node Segusum.VSCode/test/semanticBaseline.mjs --build --symbol \"${input:dslBenchmarkSymbol}\"",
             "cwd": "${workspaceFolder}"
         },
         {
@@ -76,6 +76,13 @@
             "type": "node-terminal",
             "request": "launch",
             "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/scripts/generate-litgir-onroomchanged-seg.ps1\""
+        }
+    ],
+    "inputs": [
+        {
+            "id": "dslBenchmarkSymbol",
+            "type": "promptString",
+            "description": "Standalone SEG call to benchmark in the local consumer (not committed)"
         }
     ]
 }

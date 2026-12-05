@@ -8,7 +8,7 @@ public sealed class DslExtractionTests
     [Fact]
     public void ParserRecognizesStateFunctionHandlerAndCycleElement()
     {
-        var source = new DslSource("demo.seg", "world game\nstate attempts: int = 0\ndef check object: LogicObj ret bool:\n    ret true\nend\ncombine a with b:\n    phrase \"A\"\nend\nadd cyc stable-id important\n    when it not-seen-recently 5\nend");
+        var source = new DslSource("demo.seg", "world game\nstate attempts: int = 0\ndef check object: LogicObj ret bool:\n    ret true\nend\ncombine a with b:\n    phrase \"A\"\nend\nadd cyc stable-id important\n    when (it not-seen-recently 5)\nend");
         var result = DslParser.Parse(source);
         Assert.Empty(result.Diagnostics);
         Assert.Equal(4, result.Document.Declarations.Count);
@@ -43,8 +43,8 @@ public sealed class DslExtractionTests
         const string dsl = """
 world game
 def scene:
-    narRoom "The guide watches you enter the sample courtyard." roomSampleEntrance removeIfLast:false
-    narRoom "You enter the storage room." roomSampleStorage removeIfLast:false
+    narRoom "The guide watches you enter the sample courtyard." roomSampleEntrance removeIfLast=false
+    narRoom "You enter the storage room." roomSampleStorage removeIfLast=false
 end
 """;
         var extracted = Extract(dsl);
@@ -61,11 +61,11 @@ end
         const string dsl = """
 world game
 def scene:
-    narRoom "C'è un biglietto sulla porta con scritto \"Sono andata a cogliere funghi velenosi. Torno più tardi.\"" room
+    narRoom "Il cartello di prova dice \"Please return after the sample has cooled.\"" room
 end
 """;
         var extracted = Extract(dsl);
-        Assert.Equal("C'è un biglietto sulla porta con scritto ''Sono andata a cogliere funghi velenosi. Torno più tardi.''", Assert.Single(extracted).Value);
+        Assert.Equal("Il cartello di prova dice ''Please return after the sample has cooled.''", Assert.Single(extracted).Value);
     }
 
     [Fact]

@@ -410,7 +410,7 @@ try
                     if false:
                         nar: No.
                     else:
-                        olivia: Sì!
+                        speaker: Sì!
                     end
                 end
                 next cyc
@@ -422,8 +422,8 @@ try
                 phrase "Combina"
                 exp "Spiegazione"
                 possible-when true
-                olivia: Ecco: una frase; con (parentesi) e "virgolette".
-                olivia: Ciao! insta: aspect
+                speaker: Ecco: una frase; con (parentesi) e "virgolette".
+                speaker: Ciao! insta: aspect
                 nar: Il testo contiene end, if e var; non sono istruzioni.
                 nar-img "image.png" size Large show-in-text: Ecco l'immagine.
             end
@@ -442,7 +442,7 @@ try
                 ]
                 if a
                     or false:
-                    olivia: end; if, add (test): [raw text]!
+                    speaker: end; if, add (test): [raw text]!
                 else:
                     nar: Another line with unmatched ( and semicolons;
                 end
@@ -489,7 +489,7 @@ try
             add cycle hello once
                 when true
                 nar:   Hello there. // comment
-                olivia:   "hello" insta: (getAspect actor)
+                speaker:   "hello" insta: (getAspect actor)
             end
             def example things: List<LogicObj> ret bool:
                 var a: int = 1 + 2 * 3
@@ -534,7 +534,7 @@ try
                     var selected = [from things x where (x.isHere) and actor.hasObject x select x]
                     var already = [from things x where (x.isHere) select x]
                     var check = exists [from things x where actor.hasObject x]
-                    olivia: [from things x where fake select x]
+                    speaker: [from things x where fake select x]
                 else:
                     var other = [from things x where actor.hasObject x select x]
                 end

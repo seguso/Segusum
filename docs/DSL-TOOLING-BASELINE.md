@@ -2,14 +2,14 @@
 
 Baseline source: Segusum `574d102af35a32186314ed02165d250190326d3d`.
 Litgir source inspected: `1092d818d7dbaa82dd0ae6e4c54fcdbaf6a07976`.
-The actual standalone call `attraversanoForestaEdIncontranoTilly` is present in Gameplay/ActionHandlers.seg. The exact reason for its navigation failure is not established yet. The regression fixtures independently characterize the missing-required-argument defect for both DSL and C# calls.
+The actual standalone call `<consumer-symbol>` is present in Gameplay/ActionHandlers.seg. The exact reason for its navigation failure is not established yet. The regression fixtures independently characterize the missing-required-argument defect for both DSL and C# calls.
 
 ## Run locally
 
 Open the Segusum repository in VS Code and run **DSL: baseline Litgir (tranche 1)**. It builds the tooling host in the separate Benchmark configuration (bin/Benchmark/net8.0), without replacing DLLs in use by the installed extension, and runs a read-only benchmark against a sibling Litgir checkout. No environment variables required. If the project is elsewhere:
 
 ```sh
-node Segusum.VSCode/test/semanticBaseline.mjs --build --project "/path/to/WebApiLitGir.csproj"
+node Segusum.VSCode/test/semanticBaseline.mjs --build --project "/path/to/consumer.csproj" --source "/path/to/consumer.seg" --symbol "<consumer-symbol>"
 dotnet test Segusum.Scripting.Generator.Tests/Segusum.Scripting.Generator.Tests.csproj --filter FullyQualifiedName~DefinitionWithMissingRequiredArgument
 ```
 
@@ -123,7 +123,7 @@ different worlds. No DSL grammar changes.
 ## Tranche 7: experimental ANTLR grammar
 
 Tranche 6 passed 19 smoke checks, including median 239 ms completion
-after new snapshots; generated trees returned to two and mikeHelper=True.
+after new snapshots; generated trees returned to two.
 The user confirmed installed 0.1.8 works. Full incremental binding is
 deferred because the measured shared-cache solution is sufficient.
 
@@ -213,3 +213,5 @@ within each bounded worker; verify listener world, declaration and
 statement offsets. Record timings and allocations separately.
 No AST equivalence claim; use results to choose listener vs visitor
 for the actual AST builder. No production changes.
+
+Consumer-specific navigation probes now receive `--source`, `--symbol` and optional `--definition-file` from the local invocation. The default LSP smoke retains the synthetic navigation, references, rename and invalidation probes; it does not embed or require a private gameplay symbol.

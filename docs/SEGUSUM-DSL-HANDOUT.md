@@ -89,88 +89,9 @@ Uno switch distruttivo C# -> SEG deve essere provato prima in un worktree tempor
 
 Solo se tutto è verde si applica lo switch al primary.
 
-## Stato delle migrazioni Litgir
+## Stato delle migrazioni del consumer
 
-### OnRoomChanged
-
-Migrato e attivo in `Gameplay/OnRoomChanged.seg`.
-
-Il vecchio gameplay C# corrispondente è stato rimosso; rimangono soltanto helper runtime/plumbing realmente necessari.
-
-### ActionHandlers
-
-Le registrazioni gameplay sono migrate in `Gameplay/ActionHandlers.seg`.
-
-Il corpus è stato usato come stress test reale per transpiler, parser, binder e generator. È un file grande (~622 KB, ~583 declaration) ed è il riferimento principale per verificare la scalabilità del parser/tooling.
-
-### BeforeRoomChanged
-
-La registrazione/lifecycle `before-room-change` è già migrata in `Gameplay/BeforeRoomChanged.seg`.
-
-Resta come candidato naturale per il prossimo lavoro `beforeWalkPathResetVariables`, che in passato risultava un lifecycle override non ancora mappato dal transpiler.
-
-### AfterActionExecuted
-
-Switch definitivo completato.
-
-Litgir commit:
-
-`948b98332788a50ba7bf3aae018cc26db49a27ae` — `Migrate after-action gameplay to SEG`
-
-Artifact runtime:
-
-`WebApiLitGir/Gameplay/AfterActionExecuted.seg`
-
-SHA256 al momento dello switch:
-
-`1CD660F3AABAA628AE5CC0C73A6F8B7442683925FCB84B775BA1F3DF659C3BB4`
-
-Pure generation dal frozen:
-
-- 10 migration units;
-- 11 declaration generate;
-- 1 lifecycle `after-action-executed`;
-- 10 `def`;
-- una `def` deriva dalla local function raggiungibile `bisognaRimettereAPostoQuadroPittore`;
-- diagnostics 0;
-- artifact pure-generation SHA256 `38593978DD07179593F052FC1C89E313DE14D79E4A7C1CC1E1E0986A9F66147D`.
-
-Al momento dello switch runtime:
-
-- 11 declaration generate;
-- 1 `AlreadyPresent`: `resettaAspettoOliviaECamilla()` già presente in `ActionHandlers.seg`;
-- 10 `New` integrate in `AfterActionExecuted.seg`;
-- 0 conflict;
-- 0 duplicati SEG;
-- parser/binder diagnostics 0.
-
-Metodi C# rimossi dallo switch:
-
-- `after_action_executed(CutScene, ActionContext)`;
-- `getTempoMinOliviaDiceHaIndiziShort()`;
-- `ilMagoStaCaricandoIncantesimo()`;
-- `haElementiPerSpaccareLegnaConFulmine()`;
-- `sonoPrigioniereOInSituazioneDiPericoloOSuspence()`;
-- `rimetteAPostoQuadroAuto(LogicObj)`;
-- `sbaglianoLaRispostaAlMago()`;
-- `getStanzeDoveDraculaTiInsegue()`;
-- `getStanzeDoveDraculaTiSenteColFischietto()`.
-
-La local function `bisognaRimettereAPostoQuadroPittore(LogicObj)` è rappresentata dalla `def` SEG e non viene rimossa come metodo C# separato.
-
-Build finale Litgir dopo lo switch:
-
-- 0 errori;
-- ~29.5 s;
-- picco csc osservato ~301 MB;
-- working set totale osservato ~848 MB.
-
-Test Litgir:
-
-- 76 pass;
-- 2 failure già note e non correlate:
-  - `GermanCatalogues_KeepEverySourceEntryInSourceOrder`;
-  - `GermanClient_UsesItalianFallbackInsteadOfEnglishInheritance`.
+Le informazioni di dettaglio sul gameplay, gli identificativi delle funzioni e delle scene, gli input frozen e gli artefatti della migrazione risiedono soltanto nel repository privato del gioco. Il motore conserva le procedure generiche e fixture sintetiche.
 
 ## Sintassi e convenzioni SEG rilevanti
 
@@ -180,7 +101,7 @@ Esempi di sintassi consolidata:
 world game
 
 def helper arg: int ret bool:
-    ret arg > 0
+    ret (arg > 0)
 end
 
 for obj in objects:
@@ -204,7 +125,7 @@ Punti importanti:
 - nested invocation parenthesizzata solo quando serve;
 - collection literal: `[...]`;
 - empty list senza contesto deve produrre diagnostic invece di diventare implicitamente `List<object>`;
-- list comprehension disponibile: `[from collection item where predicate select expression]`;
+- list comprehension disponibile: `[from collection item where (predicate) select expression]`;
 - conditional expression: `if condition then a else b`;
 - `this` supportato;
 - `nar:` è syntax narrativa;
@@ -218,8 +139,8 @@ Punti importanti:
 Durante la migrazione AfterActionExecuted due helper avevano firma `Room[]` ma il SEG generava semanticamente una pipeline enumerable, per esempio:
 
 ```seg
-def getStanzeDoveDraculaTiInsegue ret Room[]:
-    ret [...].Distinct
+def exampleDistinctRooms rooms: List<Room> ret Room[]:
+    ret (rooms.Distinct)
 end
 ```
 

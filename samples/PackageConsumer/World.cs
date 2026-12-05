@@ -7,7 +7,7 @@ public partial class PackageGame : WorldBase
 {
     protected PackageGame() : base("en") { }
 
-    public Character mike = null!;
+    public Character guide = null!;
     public Objective goal = null!;
     public Explanation explanation = null!;
 
@@ -40,5 +40,5 @@ public partial class PackageGame : WorldBase
     public override string imgNotAvailable() => "";
     public override void rememberFailedOnObject(LogicObj lo) { }
     public CycleElemId GeneratedCycleElement => xww7;
-    public Cycle CallGeneratedDslHelper() => creaCicloMikeNonRipete();
+    public Cycle CallGeneratedDslHelper() => createExampleCycle();
 }

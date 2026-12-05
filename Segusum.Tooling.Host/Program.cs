@@ -173,7 +173,6 @@ internal sealed partial class ToolingHost
                 .Where(x => SegusumGeneratedSource.IsGenerated(x))
                 .Select(x => x.FilePath ?? "<generated>")
                 .ToArray();
-            var mikeGenerated = context.Compilation.SyntaxTrees.Any(x => SegusumGeneratedSource.IsGenerated(x) && x.GetText().ToString().Contains("creaCicloMikeNonRipete", StringComparison.Ordinal));
             var rebuildStarted = initializeTimer.Elapsed;
             await RebuildAsync(cancellationToken);
             Console.Error.WriteLine($"initialize phase=seg-sources-rebuilt elapsed={initializeTimer.Elapsed.TotalMilliseconds:0}ms duration={(initializeTimer.Elapsed - rebuildStarted).TotalMilliseconds:0}ms sources={sources.Count}");
@@ -185,7 +184,7 @@ internal sealed partial class ToolingHost
             var findWorldStarted = initializeTimer.Elapsed;
             world = FindWorld(context.Compilation, null);
             Console.Error.WriteLine($"initialize phase=default-world-selected elapsed={initializeTimer.Elapsed.TotalMilliseconds:0}ms duration={(initializeTimer.Elapsed - findWorldStarted).TotalMilliseconds:0}ms found={(world != null)}");
-            Console.Error.WriteLine($"initialize project={projectPath} openProject={openMs:0}ms generatedSegusumTrees={generatedTrees.Length} mikeHelper={mikeGenerated} total={initializeTimer.Elapsed.TotalMilliseconds:0}ms");
+            Console.Error.WriteLine($"initialize project={projectPath} openProject={openMs:0}ms generatedSegusumTrees={generatedTrees.Length} total={initializeTimer.Elapsed.TotalMilliseconds:0}ms");
             foreach (var tree in generatedTrees) Console.Error.WriteLine($"generatedSegusumTree={tree}");
         }
         finally

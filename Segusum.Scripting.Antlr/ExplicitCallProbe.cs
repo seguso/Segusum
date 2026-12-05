@@ -52,7 +52,7 @@ internal static class ExplicitCallProbe
                 "actor.hasObject", "f"),
             Example("query-zero", "var a = [from things x where ((x.isHere)) select x]", true, "x.isHere"),
             Example("exists", "var a = exists [from things x where (actor.hasObject x)]", true, "actor.hasObject"),
-            Example("raw-dialogue", "olivia: (foo x) named=value [from things x where a select b]", true),
+            Example("raw-dialogue", "speaker: (foo x) named=value [from things x where a select b]", true),
             Example("domain-operator", "var a = eventId was-seen-at-least-once", true),
             Example("assignment-root-call", "var a = f x", true, "f"),
             Example("assignment-root-member-call", "var a = actor.hasObject x", true, "actor.hasObject"),

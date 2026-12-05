@@ -99,3 +99,5 @@ their completion names and references to the original, and records
 binder profiles and generated-tree counts. It does not impose a timing
 threshold because host load varies. Missing generated trees are explicitly
 reported and must be investigated before comparing compiler performance.
+
+Private consumer symbols are not committed in the engine. Supply `--source`, `--symbol` and optionally `--definition-file` for the additional real-consumer definition probe. The public default runs the synthetic fixtures. The protocol baseline takes `--symbol` explicitly.

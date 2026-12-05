@@ -2542,7 +2542,7 @@ namespace Seg
         //                        w.nar(nonVedi.inst(pu.translated_name(w.curLang)));
 
 
-        //                        // devo anche appendere olivia che si lamenta che non vuole più provare cose a casaccio
+        //                        // append an optional reaction from the active character
         //                        //forse_aggiungi_non_ho_voglia(pu, w);
         //                }
         //        }
@@ -3244,7 +3244,7 @@ namespace Seg
         //                        w.nar(nonVedi);
 
 
-        //                        // devo anche appendere olivia che si lamenta che non vuole più provare cose a casaccio
+        //                        // append an optional reaction from the active character
         //                        //forse_aggiungi_non_ho_voglia(pu, w);
         //                }
         //        }
@@ -5135,7 +5135,6 @@ namespace Seg
 
             //double scale;
 
-            //var scaleFilePath = System.Web.Hosting.HostingEnvironment.MapPath($"~\\img\\littlegirl\\{room.assetFolderName}\\scal-1900.txt");
 
             //var scaleTxt = System.IO.File.ReadAllText(scaleFilePath);
             //scale = double.Parse(scaleTxt, CultureInfo.InvariantCulture);

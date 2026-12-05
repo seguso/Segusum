@@ -4,6 +4,10 @@ Questo repository contiene Segusum: motore/runtime, DSL `.seg`, parser, binder, 
 
 Prima di modificare il codice leggere anche `docs/SEGUSUM-DSL-HANDOUT.md` se presente. Il consumer reale usato come corpus di migrazione è il repository `seguso/Litgir`, branch `masternew`.
 
+## Confine pubblico/privato (obbligatorio)
+
+Segusum è pubblico. Non inserire mai sorgenti, estratti, dialoghi, soluzioni di enigmi, nomi/ID reali di personaggi, oggetti, stanze, obiettivi o cutscene del gioco privato, neppure nei test, nelle fixture, nella documentazione, nei commenti, nei log o negli artifact generati. Per le regressioni del motore usare mondi e contenuti inventati, mantenendo soltanto la struttura sintattica e semantica da testare. Le verifiche sul corpus reale, gli input frozen, gli output C# generati e le migrazioni concrete restano nel repository privato o in directory temporanee locali non tracciate. Il nome del consumer e i percorsi di integrazione possono essere usati per avviare strumenti generici, ma non devono contenere dati di gameplay. Controllare il diff prima di ogni push.
+
 ## Principio architetturale
 
 - La direzione è: gameplay in SEG; C# resta per engine/runtime/plumbing.

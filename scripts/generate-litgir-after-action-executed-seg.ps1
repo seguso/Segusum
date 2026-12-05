@@ -1,6 +1,6 @@
 param(
-    [string]$LitgirRoot = 'C:\Users\Maurizio\Software\litgir',
-    [string]$SegusumRoot = 'C:\Users\Maurizio\Software\Segusum',
+    [string]$LitgirRoot = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'litgir'),
+    [string]$SegusumRoot = (Split-Path -Parent $PSScriptRoot),
     [switch]$DryRun
 )
 

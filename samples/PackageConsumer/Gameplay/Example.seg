@@ -1,6 +1,6 @@
 world game
 
-def creaCicloMikeNonRipete ret Cycle:
+def createExampleCycle ret Cycle:
     ret new-cycle
 end
 
@@ -9,6 +9,6 @@ var cyc = new-cycle
 add cyc xww7
 end
 
-use mike for goal:
+use guide for goal:
     exp explanation
 end

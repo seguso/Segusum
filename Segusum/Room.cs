@@ -328,7 +328,7 @@ namespace Seg
             if (!loChar.isHere())
             {
 
-                return false; // altrimenti è scomodo. voglio che isfirst-visit-with-camilla sia false se lei non l'ho ancora presa
+                return false; // a character absent from the room has not made this visit
             }
 
             if (howManyTimesVisited.ContainsKey(loChar))
@@ -423,9 +423,9 @@ public string? imgPath()
         }
 
         // I narRoom possono usare anche asset grafici legacy, che non hanno
-        // layer_data.json e vivono sotto img/littlegirl con un bg.jpg.
+        // layer_data.json e usano il percorso legacy con un bg.jpg.
         // La stanza giocabile continua invece a usare imgPath() e il formato
-        // corrente img/littlegirl_pixel/.../bg.png.
+        // corrente con bg.png.
         public string? imgPathForNarRoom()
         {
             if (assetFolderName == null)
