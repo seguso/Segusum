@@ -5,10 +5,46 @@ if (args.Length == 0 || args[0] is "--help" or "-h")
 {
     Console.WriteLine("segusum migrate-csharp <file.cs> --world WORLD [--output FILE] [--audit] [--emit-partial] [--method NAME] [--context-root DIR] [--dry-run]");
     Console.WriteLine("segusum audit-ownership <file.seg> --runtime-root DIR --history FILE [--apply]");
+    Console.WriteLine("segusum migrate-world-state <file.cs> --world WORLD --output FILE.seg --remaining-csharp FILE.cs [--class NAME] [--context-root DIR]");
     Console.WriteLine("segusum parse-seg <file.seg>");
     Console.WriteLine("segusum audit-seg-declarations <generated.seg> --runtime-root DIR [--exclude FILE]...");
     Console.WriteLine("segusum extract-new-seg-declarations <generated.seg> --runtime-root DIR --output FILE [--exclude FILE]...");
     Console.WriteLine("segusum merge-seg <base.seg> <addition.seg>... --output FILE");
+    return 0;
+}
+if (string.Equals(args[0], "migrate-world-state", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
+    var sourcePath = Path.GetFullPath(args[1]);
+    string? worldId = null, segOutput = null, residualOutput = null, context = null;
+    var className = "World";
+    for (var i = 2; i < args.Length; i++)
+    {
+        if (i + 1 == args.Length) { Console.Error.WriteLine("Missing option value: " + args[i]); return 2; }
+        var option = args[i]; var value = args[++i];
+        switch (option)
+        {
+            case "--world": worldId = value; break;
+            case "--class": className = value; break;
+            case "--output": segOutput = Path.GetFullPath(value); break;
+            case "--remaining-csharp": residualOutput = Path.GetFullPath(value); break;
+            case "--context-root": context = Path.GetFullPath(value); break;
+            default: Console.Error.WriteLine("Unknown option: " + option); return 2;
+        }
+    }
+    if (string.IsNullOrWhiteSpace(worldId) || segOutput == null || residualOutput == null ||
+        new[] { sourcePath, segOutput, residualOutput }.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3 ||
+        File.Exists(segOutput) || File.Exists(residualOutput))
+    {
+        Console.Error.WriteLine("Specify --world and two distinct, new preview output paths. The original C# is never overwritten.");
+        return 2;
+    }
+    var migration = CSharpToSegTranspiler.MigrateWorldState(sourcePath, File.ReadAllText(sourcePath), worldId, className, context);
+    foreach (var diagnostic in migration.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!migration.Succeeded) return 1;
+    File.WriteAllText(segOutput, migration.SegText);
+    File.WriteAllText(residualOutput, migration.RemainingCSharp);
+    Console.WriteLine($"Migrated {migration.Fields.Count} fields; start-state={migration.StartStateMigrated}. Review previews before replacing source.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))

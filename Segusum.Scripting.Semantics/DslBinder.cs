@@ -230,7 +230,18 @@ public sealed class DslBinder
         foreach (var id in profile.MeasureEnumerable("FindNamedCutscenes", declarations.SelectMany(FindNamedCutscenes))) AddDslIdentity(id.Id, "named-cutscene", id.IdSpan);
         profile.AddPhase("FindNamedCutscenes", Stopwatch.GetTimestamp() - phase);
         phase = Stopwatch.GetTimestamp();
-        foreach (var state in declarations.OfType<StateDeclaration>()) AddGlobal(state.Name, TypeOf(state.Type), state.Span, BoundSymbolKind.State);
+        foreach (var state in declarations.OfType<StateDeclaration>())
+        {
+            var stateType = TypeOf(state.Type);
+            if (stateType == null || stateType is IErrorTypeSymbol || stateType.SpecialType == SpecialType.System_Void)
+                Report("SEGDSL338", $"Unknown or invalid state type '{state.Type}'.", state.Span);
+            if (world.GetMembers(Name(state.Name)).Any(m => !SegusumGeneratedSource.IsGenerated(m)))
+                Report("SEGDSL338", $"State '{state.Name}' already has a C# declaration.", state.NameSpan);
+            AddGlobal(state.Name, stateType, state.Span, BoundSymbolKind.State);
+        }
+        foreach (var group in declarations.OfType<StateDeclaration>().GroupBy(s => NormalizeKey(s.Name)))
+            foreach (var duplicate in group.Skip(1))
+                Report("SEGDSL338", $"Duplicate state declaration '{duplicate.Name}'.", duplicate.NameSpan);
         foreach (var cycleDeclaration in declarations.OfType<CycleDeclaration>()) AddGlobal(cycleDeclaration.Variable, cycle, cycleDeclaration.Span, BoundSymbolKind.Cycle);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) AddGlobal(element.Id, cycleElementId, element.Span, BoundSymbolKind.CycleElementId);
         foreach (var element in declarations.SelectMany(FindNestedElements)) AddGlobal(element.Id, cycleElementId, element.Span, BoundSymbolKind.CycleElementId);
@@ -245,7 +256,13 @@ public sealed class DslBinder
             bindCancellation.ThrowIfCancellationRequested();
             switch (declaration)
             {
-                case StateDeclaration s: BindExpression(s.Initializer, new()); break;
+                case StateDeclaration s:
+                    if (s.Initializer != null)
+                    {
+                        var type = TypeOf(s.Type);
+                        RequireExpression(s.Initializer, BindExpression(s.Initializer, new(), null, type), type, "state initializer type mismatch.");
+                    }
+                    break;
                 case FunctionDeclaration f: profile.MeasureAction("BindFunction", () => BindFunction(f)); break;
                 case HandlerDeclaration h: profile.MeasureAction("BindHandler", () => BindHandler(h)); break;
                 case CycleElementDeclaration c: BindCycle(c.Cycle, c.Id, c.Repeat, c.Condition, c.Body, c.Span, new(), c.IdSpan); break;
@@ -253,7 +270,8 @@ public sealed class DslBinder
                 case BeforeRoomChangeDeclaration b: profile.MeasureAction("BindBeforeRoomChange", () => BindBeforeRoomChange(b)); break;
                 case AfterActionExecutedDeclaration a: profile.MeasureAction("BindAfterActionExecuted", () => BindAfterActionExecuted(a)); break;
                 case BeforeActionExecutedDeclaration b: profile.MeasureAction("BindBeforeActionExecuted", () => BindBeforeActionExecuted(b)); break;
-                case StartGameDeclaration s: profile.MeasureAction("BindStartGame", () => BindStartGame(s)); break;
+                case StartGameDeclaration s: profile.MeasureAction("BindStartGame", () => BindParameterlessLifecycle(s.Body)); break;
+                case StartStateDeclaration s: profile.MeasureAction("BindStartState", () => BindParameterlessLifecycle(s.Body)); break;
             }
         }
         profile.AddPhase("Bind declarations total", Stopwatch.GetTimestamp() - phase);
@@ -265,6 +283,7 @@ public sealed class DslBinder
         profile.MeasureAction("CheckDuplicateAfterActionExecuted", () => CheckDuplicateAfterActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateBeforeActionExecuted", () => CheckDuplicateBeforeActionExecuted(declarations));
         profile.MeasureAction("CheckDuplicateStartGame", () => CheckDuplicateStartGame(declarations));
+        profile.MeasureAction("CheckDuplicateStartState", () => CheckDuplicateStartState(declarations));
         bindCancellation.ThrowIfCancellationRequested();
     }
 
@@ -276,6 +295,7 @@ public sealed class DslBinder
         AfterActionExecutedDeclaration a => a.Body,
         BeforeActionExecutedDeclaration b => b.Body,
         StartGameDeclaration s => s.Body,
+        StartStateDeclaration s => s.Body,
         _ => Array.Empty<DslStatement>()
     };
 
@@ -361,13 +381,13 @@ public sealed class DslBinder
         inputType = oldInput; inputContextAllowed = oldAllowed;
         activeDslSymbols.Clear(); foreach (var item in previous) activeDslSymbols[item.Key] = item.Value;
     }
-    private void BindStartGame(StartGameDeclaration declaration)
+    private void BindParameterlessLifecycle(IReadOnlyList<DslStatement> body)
     {
         var previous = new Dictionary<string, DslSymbolIdentity>(activeDslSymbols, StringComparer.Ordinal);
         activeDslSymbols.Clear();
         var oldInput = inputType; var oldAllowed = inputContextAllowed;
         inputType = null; inputContextAllowed = false;
-        BindStatements(declaration.Body, new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal), null);
+        BindStatements(body, new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal), null);
         inputType = oldInput; inputContextAllowed = oldAllowed;
         activeDslSymbols.Clear(); foreach (var item in previous) activeDslSymbols[item.Key] = item.Value;
     }
@@ -1405,6 +1425,13 @@ public sealed class DslBinder
     { foreach (var item in declarations.OfType<BeforeActionExecutedDeclaration>().Skip(1)) Report("SEGDSL336", "Duplicate before-action-executed declaration for the same world.", item.Span); }
     private void CheckDuplicateStartGame(IEnumerable<DslDeclaration> declarations)
     { foreach (var item in declarations.OfType<StartGameDeclaration>().Skip(1)) Report("SEGDSL337", "Duplicate start-game declaration for the same world.", item.Span); }
+    private void CheckDuplicateStartState(IEnumerable<DslDeclaration> declarations)
+    {
+        var items = declarations.OfType<StartStateDeclaration>().ToArray();
+        foreach (var item in items.Skip(1)) Report("SEGDSL339", "Duplicate start-state declaration for the same world.", item.Span);
+        if (items.Length != 0 && world.GetMembers("setStartState").OfType<IMethodSymbol>().Any(m => m.Parameters.Length == 0 && !SegusumGeneratedSource.IsGenerated(m)))
+            Report("SEGDSL339", "start-state collides with an existing C# setStartState method.", items[0].Span);
+    }
     private void CheckDuplicateRoomChanged(IEnumerable<DslDeclaration> declarations) { foreach (var group in declarations.OfType<HandlerDeclaration>().Where(x => x.Kind == "room-changed").GroupBy(x => NormalizeKey(x.First))) foreach (var item in group.Skip(1)) Report("SEGDSL319", "Duplicate room-changed handler for the same Room.", item.Span); }
     private void CheckDuplicateUnaryHandlers(IEnumerable<DslDeclaration> declarations)
     {

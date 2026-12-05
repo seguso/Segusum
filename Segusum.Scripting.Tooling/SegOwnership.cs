@@ -157,15 +157,15 @@ public static class SegOwnership
         List<RuntimeMethodDeclaration> methodsToRemove,
         List<string> ambiguities)
     {
-        var specialNames = declarations.Any(x => x is BeforeRoomChangeDeclaration)
-            ? new[] { "beforeRoomChangeManual", "beforeRoomChangeSegusum" }
-            : declarations.Any(x => x is AfterActionExecutedDeclaration)
-                ? new[] { "after_action_executed", "afterActionExecutedCSharp" }
-                : declarations.Any(x => x is BeforeActionExecutedDeclaration)
-                    ? new[] { "beforeActionExecuted" }
-                    : declarations.Any(x => x is StartGameDeclaration)
-                        ? new[] { "startGameCutScene" }
-                : Array.Empty<string>();
+        var specialNames = declarations.SelectMany(x => x switch
+        {
+            BeforeRoomChangeDeclaration => new[] { "beforeRoomChangeManual", "beforeRoomChangeSegusum" },
+            AfterActionExecutedDeclaration => new[] { "after_action_executed", "afterActionExecutedCSharp" },
+            BeforeActionExecutedDeclaration => new[] { "beforeActionExecuted" },
+            StartGameDeclaration => new[] { "startGameCutScene" },
+            StartStateDeclaration => new[] { "setStartState" },
+            _ => Array.Empty<string>()
+        }).Distinct(StringComparer.Ordinal);
         foreach (var name in specialNames)
         {
             var historical = historicalMethods.Where(x => x.Name == name).ToArray();
@@ -490,6 +490,7 @@ public static class SegOwnership
             case AfterActionExecutedDeclaration after: WalkStatements(after.Body, cycles, scenes, refs); break;
             case BeforeActionExecutedDeclaration beforeAction: WalkStatements(beforeAction.Body, cycles, scenes, refs); break;
             case StartGameDeclaration startGame: WalkStatements(startGame.Body, cycles, scenes, refs); break;
+            case StartStateDeclaration startState: WalkStatements(startState.Body, cycles, scenes, refs); break;
             case NextCycleDeclaration next: AddExpression(next.Cycle, refs); break;
             case StateDeclaration state: Add(refs, state.Name); AddExpression(state.Initializer, refs); break;
         }

@@ -387,6 +387,19 @@ public static class MigrationVerifier
         return SequenceCheck("start-game body", csharpEffects, dslEffects);
     }
 
+    public static VerificationCheck CompareStartState(MethodDeclarationSyntax method, DslSource dslSource)
+    {
+        var parsed = DslParser.Parse(dslSource);
+        if (parsed.Diagnostics.Count != 0)
+            return new("start-state", EquivalenceStatus.Fail, string.Join("; ", parsed.Diagnostics.Select(d => d.Message)));
+        var declarations = parsed.Document.Declarations.OfType<StartStateDeclaration>().ToArray();
+        if (declarations.Length != 1 || method.Body == null || method.ParameterList.Parameters.Count != 0)
+            return new("start-state", EquivalenceStatus.Fail, "expected exactly one parameterless block");
+        var csharpEffects = new List<string>();
+        CollectCSharpHandlerEffects(method.Body.Statements, csharpEffects);
+        return SequenceCheck("start-state body", csharpEffects, ExtractDslHandlerEffects(declarations[0].Body));
+    }
+
     public static IReadOnlyList<MarkHappenedOnceFingerprint> ExtractCSharpMarkHappenedOnce(string path, string text)
     {
         var tree = CSharpSyntaxTree.ParseText(text, path: path);
@@ -526,6 +539,7 @@ public static class MigrationVerifier
             if (declaration is AfterActionExecutedDeclaration a) Walk(a.Body, result);
             if (declaration is BeforeActionExecutedDeclaration ba) Walk(ba.Body, result);
             if (declaration is StartGameDeclaration sg) Walk(sg.Body, result);
+            if (declaration is StartStateDeclaration ss) Walk(ss.Body, result);
         }
         return result;
     }
@@ -752,6 +766,7 @@ public static class MigrationVerifier
             AfterActionExecutedDeclaration x => new[] { x.Body },
             BeforeActionExecutedDeclaration x => new[] { x.Body },
             StartGameDeclaration x => new[] { x.Body },
+            StartStateDeclaration x => new[] { x.Body },
             CycleElementDeclaration x => new[] { x.Body },
             _ => Array.Empty<IEnumerable<DslStatement>>()
         };
@@ -960,7 +975,7 @@ public static class MigrationVerifier
                 case IfStatement conditional:
                     for (var i = 0; i < conditional.Branches.Count; i++)
                     {
-                        effects.Add((i == 0 ? "if:" : "elif:") + CanonicalDslExpression(conditional.Branches[i].Condition));
+                        effects.Add((i == 0 ? "if:" : "elif:") + CanonicalDslCondition(conditional.Branches[i].Condition));
                         effects.AddRange(ExtractDslHandlerEffects(conditional.Branches[i].Body));
                     }
                     if (conditional.ElseBody is not null) { effects.Add("else"); effects.AddRange(ExtractDslHandlerEffects(conditional.ElseBody)); }

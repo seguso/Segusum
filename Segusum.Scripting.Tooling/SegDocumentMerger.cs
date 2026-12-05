@@ -213,6 +213,7 @@ public static class SegDocumentMerger
             case AfterActionExecutedDeclaration: key = "after-action-executed"; break;
             case BeforeActionExecutedDeclaration: key = "before-action-executed"; break;
             case StartGameDeclaration: key = "start-game"; break;
+            case StartStateDeclaration: key = "start-state"; break;
             case HandlerDeclaration handler: key = handler.Kind + ":" + handler.First + ":" + handler.Second + ":" + handler.Target; break;
             default:
                 key = "";

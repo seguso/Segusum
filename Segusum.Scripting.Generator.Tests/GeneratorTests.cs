@@ -17,6 +17,41 @@ namespace Segusum.Scripting.Generator.Tests;
 public sealed class GeneratorTests
 {
     [Fact]
+    public void DefaultStatesAndStartStateGeneratePrivateFieldsAndEngineOverride()
+    {
+        var result = Run("state flag: bool\nstate timestamp: DateTime\nstate count: int = 3\nstart-state:\n    flag = true\n    count++\n    if (count > 0):\n        timestamp = DateTime.Now\n    end\nend");
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id.StartsWith("SEGDSL"));
+        AssertGeneratedCompilationSucceeds(result);
+        var world = result.Compilation.GetTypeByMetadataName("Demo.World")!;
+        foreach (var name in new[] { "flag", "timestamp", "count" })
+        {
+            var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(world.GetMembers(name)));
+            Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+            Assert.False(field.IsStatic);
+        }
+        Assert.Equal(SpecialType.System_Boolean, ((IFieldSymbol)world.GetMembers("flag").Single()).Type.SpecialType);
+        Assert.Equal(SpecialType.System_DateTime, ((IFieldSymbol)world.GetMembers("timestamp").Single()).Type.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, ((IFieldSymbol)world.GetMembers("count").Single()).Type.SpecialType);
+        var start = Assert.IsAssignableFrom<IMethodSymbol>(Assert.Single(world.GetMembers("setStartState")));
+        Assert.True(start.IsOverride);
+        Assert.Contains("count = 3;", Generated(result));
+        Assert.Contains("flag=true;", Generated(result));
+    }
+
+    [Fact]
+    public void StartStateAndStateCollisionsAreDiagnosed()
+    {
+        Assert.Contains(Run("state flag: bool\nstate flag: bool").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate state declaration"));
+        Assert.Contains(Run("state flag: bool", "private bool flag;").Diagnostics,
+            d => d.GetMessage().Contains("already has a C# declaration"));
+        Assert.Contains(Run("start-state:\nend\nstart-state:\nend").Diagnostics,
+            d => d.GetMessage().Contains("Duplicate start-state"));
+        Assert.Contains(Run("start-state:\nend", "public override void setStartState() { }").Diagnostics,
+            d => d.GetMessage().Contains("collides with an existing C# setStartState"));
+    }
+
+    [Fact]
     public void ExplicitSyntaxCompilesRootNestedNamedAndZeroArgumentCalls()
     {
         var result = Run("def main ret int:\n    var a = number ()\n    var b = choose x=(number)\n    if ((positive a) and not (positive b)):\n        ret (choose a)\n    end\n    ret (a + b)\nend",

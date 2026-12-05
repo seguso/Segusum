@@ -9,6 +9,41 @@ namespace Segusum.Scripting.Generator.Tests;
 public sealed class CSharpToSegTranspilerTests
 {
     [Fact]
+    public void WorldStatePreviewMovesOnlySafePrivateStateAndStartState()
+    {
+        const string csharp = """
+            class World
+            {
+                private bool ready;
+                int count = 2;
+                DateTime timestamp = default(DateTime);
+                public bool debug;
+                private DateTime? nowOverrideForTests;
+                public override void setStartState()
+                {
+                    ready = true;
+                    if (count > 0) { count++; }
+                }
+                private void Retained() { }
+            }
+            """;
+        var migration = CSharpToSegTranspiler.MigrateWorldState("world.cs", csharp, "game");
+        Assert.True(migration.Succeeded, string.Join("; ", migration.Diagnostics.Select(d => d.Reason)));
+        Assert.Equal(new[] { "ready", "count", "timestamp" }, migration.Fields);
+        Assert.True(migration.StartStateMigrated);
+        Assert.Contains("state ready: bool", migration.SegText);
+        Assert.Contains("state count: int = 2", migration.SegText);
+        Assert.Contains("state timestamp: DateTime", migration.SegText);
+        Assert.Contains("start-state:", migration.SegText);
+        Assert.DoesNotContain("private bool ready;", migration.RemainingCSharp);
+        Assert.DoesNotContain("setStartState()", migration.RemainingCSharp);
+        Assert.Contains("public bool debug;", migration.RemainingCSharp);
+        Assert.Contains("nowOverrideForTests", migration.RemainingCSharp);
+        Assert.Contains("Retained()", migration.RemainingCSharp);
+        Assert.Empty(DslParser.Parse(new DslSource("state.seg", migration.SegText)).Diagnostics);
+    }
+
+    [Fact]
     public void ExpressionEmitterPreservesLiteralTokenAndBooleanStructure()
     {
         var result = CSharpToSegTranspiler.Transpile("x.cs", "class W { void M() { addHandlerUseHere(a, handler: i => { if (ready && !blocked) { dial(camilla, \"[[translation]] ! &&\"); } }); } }");

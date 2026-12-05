@@ -130,6 +130,7 @@ public sealed class DslDeclarationIndex
             case AfterActionExecutedDeclaration a: foreach (var x in a.Body) yield return x; break;
             case BeforeActionExecutedDeclaration b: foreach (var x in b.Body) yield return x; break;
             case StartGameDeclaration s: foreach (var x in s.Body) yield return x; break;
+            case StartStateDeclaration s: foreach (var x in s.Body) yield return x; break;
             case CycleElementDeclaration c:
                 yield return c.Condition; foreach (var x in c.Body) yield return x; break;
             case NextCycleDeclaration n: yield return n.Cycle; break;

@@ -90,6 +90,7 @@ public static class GameplayMigrationVerifier
             AfterActionExecutedDeclaration after => after.Body,
             BeforeActionExecutedDeclaration beforeAction => beforeAction.Body,
             StartGameDeclaration startGame => startGame.Body,
+            StartStateDeclaration startState => startState.Body,
             HandlerDeclaration handler => handler.Body,
             _ => null
         };

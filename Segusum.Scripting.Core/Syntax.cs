@@ -25,7 +25,7 @@ public sealed record DslSource(string Path, string Text);
 public sealed record DslDiagnostic(string Id, string Message, SourceSpan Span);
 public abstract record DslNode(SourceSpan Span);
 public abstract record DslDeclaration(SourceSpan Span) : DslNode(Span);
-public sealed record StateDeclaration(string Name,string Type,DslExpression Initializer,SourceSpan Span) : DslDeclaration(Span)
+public sealed record StateDeclaration(string Name,string Type,DslExpression? Initializer,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan NameSpan { get; init; } = Span;
 }
@@ -44,6 +44,7 @@ public sealed record BeforeRoomChangeDeclaration(IReadOnlyList<DslStatement> Bod
 public sealed record AfterActionExecutedDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record BeforeActionExecutedDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record StartGameDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
+public sealed record StartStateDeclaration(IReadOnlyList<DslStatement> Body,SourceSpan Span) : DslDeclaration(Span);
 public sealed record CycleDeclaration(string Variable,SourceSpan Span) : DslDeclaration(Span)
 {
     public SourceSpan VariableSpan { get; init; } = Span;

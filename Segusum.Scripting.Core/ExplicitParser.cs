@@ -102,6 +102,7 @@ public static partial class DslParser
                     case "after-action-executed": result.Add(profile.Measure("ParseDeclaration.after-action-executed", () => new AfterActionExecutedDeclaration(ParseBody(true), span))); break;
                     case "before-action-executed": result.Add(profile.Measure("ParseDeclaration.before-action-executed", () => new BeforeActionExecutedDeclaration(ParseBody(true), span))); break;
                     case "start-game": result.Add(profile.Measure("ParseDeclaration.start-game", () => new StartGameDeclaration(ParseBody(true), span))); break;
+                    case "start-state": result.Add(profile.Measure("ParseDeclaration.start-state", () => new StartStateDeclaration(ParseBody(true), span))); break;
                     case "add": result.Add(profile.Measure("ParseDeclaration.add", () => ParseCycleElement(span))); break;
                     case "var": { var token = WordToken(); Need("="); Need("new-cycle"); result.Add(profile.Measure("ParseDeclaration.var", () => new CycleDeclaration(token.Text, span) { VariableSpan = token.Span })); break; }
                     case "next": result.Add(profile.Measure("ParseDeclaration.next", () => new NextCycleDeclaration(ArgumentValue(), span))); break;
@@ -114,7 +115,13 @@ public static partial class DslParser
             profile.AddPhase("declaration-cycle", Stopwatch.GetTimestamp() - declarationsStarted, result.Count);
             return new DslDocument(worldId, result);
         }
-        private StateDeclaration ParseState(SourceSpan span) { var token = WordToken(); Need(":"); var type = Word(); Need("="); return new(token.Text, type, RootExpression(), span) { NameSpan = token.Span }; }
+        private StateDeclaration ParseState(SourceSpan span)
+        {
+            var token = WordToken(); Need(":"); var type = ParseTypeName();
+            DslExpression? initializer = null;
+            if (Is("=")) { Take(); initializer = RootExpression(); }
+            return new(token.Text, type, initializer, span) { NameSpan = token.Span };
+        }
         private FunctionDeclaration ParseFunction(SourceSpan span)
         {
             var nameToken = WordToken(); var name = nameToken.Text; var parameters = new List<(string Name, string Type)>(); var parameterSpans = new List<SourceSpan>();

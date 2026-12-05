@@ -78,7 +78,14 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         var sb = new StringBuilder(SegusumGeneratedSource.Marker + "\n#nullable enable\n#line hidden\nusing Seg;\nusing System.Linq;\nusing static Seg.Utils;\n");
         sb.Append("namespace ").Append(world.ContainingNamespace.ToDisplayString()).Append(";\n\n");
         sb.Append("partial class ").Append(world.Name).AppendLine("\n{");
-        foreach (var state in declarations.OfType<StateDeclaration>()) { EmitLine(sb, state.Span); sb.Append(" private ").Append(Type(state.Type)).Append(' ').Append(Name(state.Name)).Append(" = ").Append(Emit(state.Initializer, binder.Model)).AppendLine(";"); EmitDefaultLine(sb); }
+        foreach (var state in declarations.OfType<StateDeclaration>())
+        {
+            EmitLine(sb, state.Span);
+            sb.Append(" private ").Append(Type(state.Type)).Append(' ').Append(Name(state.Name));
+            if (state.Initializer != null) sb.Append(" = ").Append(Emit(state.Initializer, binder.Model, state.Type));
+            sb.AppendLine(";");
+            EmitDefaultLine(sb);
+        }
         foreach (var cycle in declarations.OfType<CycleDeclaration>()) { EmitLine(sb, cycle.Span); sb.Append(" private readonly Cycle ").Append(Name(cycle.Variable)).AppendLine(" = new Cycle();"); EmitDefaultLine(sb); }
         foreach (var element in declarations.SelectMany(AllCycleElements).GroupBy(x => Name(x.Id), StringComparer.Ordinal).Select(x => x.First()).Where(x => world.GetMembers(Name(x.Id)).Length == 0))
         { EmitLine(sb, element.Span); sb.Append(" public CycleElemId ").Append(Name(element.Id)).AppendLine(" { get; set; } = new();"); EmitDefaultLine(sb); }
@@ -89,6 +96,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         foreach (var after in declarations.OfType<AfterActionExecutedDeclaration>().Take(1)) EmitAfterActionExecuted(sb, after, binder.Model);
         foreach (var before in declarations.OfType<BeforeActionExecutedDeclaration>().Take(1)) EmitBeforeActionExecuted(sb, before, binder.Model);
         foreach (var start in declarations.OfType<StartGameDeclaration>().Take(1)) EmitStartGame(sb, start, binder.Model);
+        foreach (var start in declarations.OfType<StartStateDeclaration>().Take(1)) EmitStartState(sb, start, binder.Model);
         sb.AppendLine("#line hidden\n protected override void configureGeneratedActionHandlers()\n {");
         foreach (var handler in declarations.OfType<HandlerDeclaration>()) EmitHandler(sb, handler, sp, binder.Model);
         foreach (var element in declarations.OfType<CycleElementDeclaration>()) EmitCycleElement(sb, element, sp, "  ", binder.Model);
@@ -140,6 +148,14 @@ public sealed class SegusumGenerator : IIncrementalGenerator
     {
         EmitLine(sb, declaration.Span);
         sb.AppendLine(" public override void startGameCutScene()");
+        sb.AppendLine(" {"); EmitDefaultLine(sb);
+        foreach (var statement in declaration.Body) EmitStatement(sb, statement, "  ", null, model);
+        sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
+    }
+    private static void EmitStartState(StringBuilder sb, StartStateDeclaration declaration, BoundModel model)
+    {
+        EmitLine(sb, declaration.Span);
+        sb.AppendLine(" public override void setStartState()");
         sb.AppendLine(" {"); EmitDefaultLine(sb);
         foreach (var statement in declaration.Body) EmitStatement(sb, statement, "  ", null, model);
         sb.AppendLine(" #line hidden\n }"); EmitDefaultLine(sb);
@@ -342,6 +358,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         AfterActionExecutedDeclaration a => FindNested(a.Body),
         BeforeActionExecutedDeclaration b => FindNested(b.Body),
         StartGameDeclaration s => FindNested(s.Body),
+        StartStateDeclaration s => FindNested(s.Body),
         _ => Enumerable.Empty<CycleElementDeclaration>()
     };
     private static IEnumerable<CycleElementDeclaration> FindNested(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch
@@ -360,6 +377,7 @@ public sealed class SegusumGenerator : IIncrementalGenerator
         AfterActionExecutedDeclaration a => FindNamedCutscenes(a.Body),
         BeforeActionExecutedDeclaration b => FindNamedCutscenes(b.Body),
         StartGameDeclaration s => FindNamedCutscenes(s.Body),
+        StartStateDeclaration s => FindNamedCutscenes(s.Body),
         _ => Enumerable.Empty<NamedCutsceneStatement>()
     };
     private static IEnumerable<NamedCutsceneStatement> FindNamedCutscenes(IEnumerable<DslStatement> statements) => statements.SelectMany(s => s switch

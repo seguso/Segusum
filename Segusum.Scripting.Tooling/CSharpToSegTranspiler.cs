@@ -32,6 +32,12 @@ public sealed record MigrationOutput(string Text, IReadOnlyList<MigrationDiagnos
     public long ProjectReferenceLoadMilliseconds { get; init; }
 }
 
+/// <summary>Preview of a world-state migration. Neither source file is modified by the transpiler.</summary>
+public sealed record WorldStateMigrationOutput(string SegText, string RemainingCSharp, IReadOnlyList<string> Fields, bool StartStateMigrated, IReadOnlyList<MigrationDiagnostic> Diagnostics)
+{
+    public bool Succeeded => Diagnostics.Count == 0;
+}
+
 /// <summary>Deterministic Roslyn-based first-pass C# to SEG emitter.</summary>
 public static class CSharpToSegTranspiler
 {
@@ -67,6 +73,112 @@ public static class CSharpToSegTranspiler
         long ProjectReferenceLoadMilliseconds);
 
     private static string Indent(int level) => new(' ', level * 4);
+
+    /// <summary>
+    /// Move only simple private instance state and the parameterless setStartState
+    /// override. Unrelated or unsupported fields and methods remain in C#.
+    /// No source is removed on a parse or equivalence failure.
+    /// </summary>
+    public static WorldStateMigrationOutput MigrateWorldState(string path, string text, string worldId, string className = "World", string? contextRoot = null)
+    {
+        var tree = CSharpSyntaxTree.ParseText(text, path: path);
+        var root = (CompilationUnitSyntax)tree.GetRoot();
+        var diagnostics = new List<MigrationDiagnostic>();
+        var classes = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Where(c => c.Identifier.ValueText == className).ToArray();
+        if (classes.Length != 1 || tree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            diagnostics.Add(new(MigrationUnitStatus.Unsupported, path, 1, "Expected a parsable C# file with exactly one matching world class."));
+            return new("", text, Array.Empty<string>(), false, diagnostics);
+        }
+
+        var world = classes[0];
+        var sb = new StringBuilder().Append("world ").AppendLine(worldId).AppendLine();
+        var removed = new List<MemberDeclarationSyntax>();
+        var fields = new List<string>();
+        SemanticModel? model = null;
+        foreach (var field in world.Members.OfType<FieldDeclarationSyntax>())
+        {
+            if (field.AttributeLists.Count != 0 || field.Modifiers.Any(m => !m.IsKind(SyntaxKind.PrivateKeyword))
+                || field.Declaration.Variables.Count != 1 || field.ContainsDirectives)
+                continue;
+            var type = field.Declaration.Type.ToString();
+            if (type is not ("bool" or "int" or "DateTime")) continue;
+            var variable = field.Declaration.Variables[0];
+            var initializer = variable.Initializer?.Value;
+            string? rendered = null;
+            if (initializer != null && !initializer.IsKind(SyntaxKind.DefaultLiteralExpression)
+                && !(initializer is DefaultExpressionSyntax d && d.Type.ToString() == type))
+            {
+                if (initializer is LiteralExpressionSyntax literal &&
+                    ((type == "bool" && literal.Token.Value is bool) ||
+                     (type == "int" && literal.Token.Value is int)))
+                    rendered = Expression(initializer);
+                else if (initializer is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax, Name: IdentifierNameSyntax })
+                {
+                    if (model == null)
+                    {
+                        var context = LoadContextRoots(path, text, contextRoot);
+                        model = BuildSemanticContext(path, root, context.Roots).Models[tree];
+                    }
+                    // Do not reorder initialization of mutable fields or methods.
+                    if (model.GetSymbolInfo(initializer).Symbol is not IFieldSymbol { IsConst: true } constant ||
+                        (type == "bool" && constant.Type.SpecialType != SpecialType.System_Boolean) ||
+                        (type == "int" && constant.Type.SpecialType != SpecialType.System_Int32) ||
+                        type == "DateTime")
+                        continue;
+                    rendered = Expression(initializer);
+                }
+                else continue;
+            }
+            sb.Append("state ").Append(variable.Identifier.ValueText).Append(": ").Append(type);
+            if (rendered != null) sb.Append(" = ").Append(rendered);
+            sb.AppendLine();
+            fields.Add(variable.Identifier.ValueText);
+            removed.Add(field);
+        }
+
+        var lifecycle = world.Members.OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText == "setStartState" && m.ParameterList.Parameters.Count == 0 &&
+                m.Modifiers.Any(t => t.IsKind(SyntaxKind.OverrideKeyword))).ToArray();
+        if (lifecycle.Length > 1)
+            diagnostics.Add(new(MigrationUnitStatus.Unsupported, path, 1, "Multiple setStartState overrides."));
+        else if (lifecycle.Length == 1)
+        {
+            var method = lifecycle[0];
+            if (method.Body == null || method.ContainsDirectives || method.ReturnType.ToString() != "void")
+                diagnostics.Add(new(MigrationUnitStatus.Unsupported, path, StartLine(method), "Unsupported setStartState declaration."));
+            else
+            {
+                sb.AppendLine().AppendLine("start-state:");
+                EmitTriviaComments(method.Body.OpenBraceToken.TrailingTrivia, sb, 1);
+                EmitStatements(method.Body.Statements, sb, diagnostics, 1, false);
+                EmitTriviaComments(method.Body.CloseBraceToken.LeadingTrivia, sb, 1);
+                sb.AppendLine("end");
+                removed.Add(method);
+            }
+        }
+
+        var generated = sb.ToString();
+        if (lifecycle.Length == 1 && removed.Contains(lifecycle[0]))
+            generated = EnsureComments(new SyntaxNode[] { lifecycle[0] }, generated);
+        var parsed = DslParser.Parse(new DslSource(path + ".state.seg", generated));
+        foreach (var diagnostic in parsed.Diagnostics)
+            diagnostics.Add(new(MigrationUnitStatus.Unsupported, path, diagnostic.Span.Line, diagnostic.Message));
+        if (lifecycle.Length == 1 && removed.Contains(lifecycle[0]) && diagnostics.Count == 0)
+        {
+            var comparison = MigrationVerifier.CompareStartState(lifecycle[0], new DslSource(path + ".state.seg", generated));
+            if (comparison.Status != EquivalenceStatus.Pass)
+                diagnostics.Add(new(MigrationUnitStatus.Unsupported, path, StartLine(lifecycle[0]), "start-state round-trip mismatch: " + comparison.Detail));
+        }
+        if (diagnostics.Count != 0)
+            return new(generated, text, Array.Empty<string>(), false, diagnostics);
+
+        // Leave field exterior comments in the residual C#; method body comments
+        // travel with the emitted SEG. No unrelated member is rewritten.
+        var remaining = root.RemoveNodes(removed, SyntaxRemoveOptions.KeepExteriorTrivia)?.ToFullString() ?? text;
+        return new(generated, remaining, fields, lifecycle.Length == 1, diagnostics);
+    }
 
     public static MigrationOutput Transpile(string path, string text, bool emitPartial = false, string? methodName = null)
         => Transpile(path, text, emitPartial, methodName, "game", null);
@@ -1445,6 +1557,7 @@ public static class CSharpToSegTranspiler
             AfterActionExecutedDeclaration after => FindNamedCutscenes(after.Body),
             BeforeActionExecutedDeclaration beforeAction => FindNamedCutscenes(beforeAction.Body),
             StartGameDeclaration startGame => FindNamedCutscenes(startGame.Body),
+            StartStateDeclaration startState => FindNamedCutscenes(startState.Body),
             CycleElementDeclaration cycle => FindNamedCutscenes(cycle.Body),
             _ => Enumerable.Empty<NamedCutsceneStatement>()
         });
