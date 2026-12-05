@@ -175,15 +175,16 @@ Local graphics reload diagnostic: trace MapPathCrossHost calls during ParseCoord
 
 Room graphics authoring root: an opted-in host calls Utils.ConfigureRoomGraphicsWebRoot once before creating worlds, with its actual physical web root. ParseCoordFile and graphics reload validation/diagnostics use MapRoomGraphicsPath: the configured root is authoritative even for missing assets, with no build-directory fallback. Hosts without explicit configuration retain the historical MapPathCrossHost behavior. Litgir Development selects its source wwwroot and configures the engine accordingly; Production remains unchanged. Added path resolver regression tests; local build/runtime pending.
 
-## Static room declarations — feature/seg-room-declarations (unvalidated)
+## Static room declarations — feature/seg-room-declarations (tranche 13A)
 
-Candidate support for room declarations, direct SEG translation extraction,
-non-destructive Roslyn migration preview, semantic references and mixed
-C#/SEG room rename. The runtime registration and asset catalog are unchanged.
-Translation markers must be preserved exactly, and legacy ID-based lookup
-must remain available. Synthetic tests added; compile and consumer checks
-pending locally. Do not merge or switch the private consumer until the
-engine tests, migration round-trip, translation set parity and bounded
-consumer build/save-load checks pass. No private game corpus in the engine.
-Future room aspects preserve the original ordered branches and explicit
-fallback; never globally reset every character.
+Engine support adds `room` declarations, generator registration, semantic
+definition/references/rename across C# and SEG, and AST-based translator
+extraction. The generic `migrate-rooms` CLI builds and its room-focused test
+filter passes (20/20). During validation, two compile defects were fixed in
+the CLI/migrator. The full solution run is currently blocked by unrelated
+Admin and existing generator/transpiler test failures; see the task report.
+Litgir worktree validation is in progress; do not treat the consumer switch
+as complete until package provenance, build, save/load and smoke checks pass.
+No private game corpus belongs in Segusum. Future room aspects preserve the
+original ordered branches and explicit fallback; never globally reset every
+character.

@@ -52,7 +52,7 @@ if (string.Equals(args[0], "migrate-rooms", StringComparison.OrdinalIgnoreCase))
 {
     if (args.Length < 2) { Console.Error.WriteLine("Missing C# input."); return 2; }
     var source = Path.GetFullPath(args[1]);
-    string? worldId = null, output = null;
+    string? worldId = null, roomsOutput = null;
     var className = "World";
     for (var i = 2; i < args.Length; i++)
     {
@@ -62,21 +62,21 @@ if (string.Equals(args[0], "migrate-rooms", StringComparison.OrdinalIgnoreCase))
         {
             case "--world": worldId = value; break;
             case "--class": className = value; break;
-            case "--output": output = Path.GetFullPath(value); break;
+            case "--output": roomsOutput = Path.GetFullPath(value); break;
             default: Console.Error.WriteLine("Unknown option: " + option); return 2;
         }
     }
-    if (string.IsNullOrWhiteSpace(worldId) || output == null || File.Exists(output) ||
-        string.Equals(source, output, StringComparison.OrdinalIgnoreCase))
+    if (string.IsNullOrWhiteSpace(worldId) || roomsOutput == null || File.Exists(roomsOutput) ||
+        string.Equals(source, roomsOutput, StringComparison.OrdinalIgnoreCase))
     {
         Console.Error.WriteLine("Specify --world and a new preview output path. The original C# is never overwritten.");
         return 2;
     }
-    var result = RoomDeclarationMigration.Migrate(source, File.ReadAllText(source), worldId, className);
-    foreach (var diagnostic in result.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
-    if (!result.Succeeded) return 1;
-    File.WriteAllText(output, result.SegText);
-    Console.WriteLine($"Migrated {result.Rooms.Count} room declarations. Review preview before replacing source.");
+    var roomsResult = RoomDeclarationMigration.Migrate(source, File.ReadAllText(source), worldId, className);
+    foreach (var diagnostic in roomsResult.Diagnostics) Console.Error.WriteLine(diagnostic.Reason);
+    if (!roomsResult.Succeeded) return 1;
+    File.WriteAllText(roomsOutput, roomsResult.SegText);
+    Console.WriteLine($"Migrated {roomsResult.Rooms.Count} room declarations. Review preview before replacing source.");
     return 0;
 }
 if (string.Equals(args[0], "parse-seg", StringComparison.OrdinalIgnoreCase))

@@ -129,6 +129,6 @@ public static class RoomDeclarationMigration
                     return Fail("Room round-trip property or translation marker mismatch.");
             }
         }
-        return new(generated, expected.Select(x => x.Name).ToArray(), diagnostics);
+        return new(generated, expected.Select(x => x.Name).ToArray(), Array.Empty<MigrationDiagnostic>());
     }
 }
