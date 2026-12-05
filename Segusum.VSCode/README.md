@@ -1,4 +1,4 @@
-# Segusum DSL VS Code extension (0.1.8)
+# Segusum DSL VS Code extension
 
 The extension uses the official VS Code language client and the standard LSP
 stdio protocol. The C# server runs the shared parser, binder, and declaration
@@ -14,7 +14,8 @@ Open the Segusum repository root in VS Code and run **DSL: Build & Install Segus
 VSIX (LSP)**. Alternatively, in Segusum.VSCode run `npm run package:install`.
 This requires Node/npm, the .NET SDK, the existing `vsce` CLI and `code` on PATH.
 The script installs locked dependencies, builds TypeScript, publishes the LSP
-host into the VSIX in a separate Lsp configuration, and installs 0.1.8.
+host in a separate Lsp configuration, then stages the extension in a temporary directory, packages and installs a fresh numeric patch version above the manifest, installed extensions and local VSIX files. Source package.json and package-lock.json remain unchanged. The VSIX is retained in this directory (ignored by Git). Run only one build/package operation at a time.
+If packaging succeeded but installation failed, use **DSL: Install latest VSIX (no rebuild)** (`npm run install:latest`). To bypass a locked version without rebuilding, run **DSL: Package new VSIX (no rebuild)** (`npm run package:dev`), then install latest. The extension requires the ordinary VS Code CLI and default local extension directory; custom profiles/directories are not explicitly scanned.
 Reload the Litgir VS Code window after installation. No host-path configuration
 is needed. The old `segusum.toolingHostPath` setting is deprecated and ignored
 so that an older 0.1.4 host cannot accidentally be started with the new client;
